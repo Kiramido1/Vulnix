@@ -30,8 +30,6 @@ jobs:
   windows:
     name: Windows (PowerShell)
     runs-on: windows-latest
-    env:
-      VULNIX_HOME: ${{ runner.temp }}\vulnix-home
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -39,6 +37,7 @@ jobs:
       - name: Scan the sample project and write every report format
         shell: pwsh
         run: |
+          $env:VULNIX_HOME = "$env:RUNNER_TEMP\vulnix-home"
           uv run vulnix --version
           uv run vulnix doctor
           uv run vulnix scan all tests/fixtures/vulnerable_app --no-network --fail-on never
