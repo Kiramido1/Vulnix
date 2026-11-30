@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import os
 import shlex
 from pathlib import Path
 
@@ -155,6 +156,7 @@ async def test_local_read_file_rejects_and_handles_missing() -> None:
 
 
 # -- LocalRunner (real, harmless commands) ---------------------------------------------------------------
+@pytest.mark.skipif(os.name == "nt", reason="the local runner executes Linux commands")
 async def test_local_runs_allowlisted_command_and_audits(caplog: pytest.LogCaptureFixture) -> None:
     r = LocalRunner(timeout=10)
     assert r.label == "local"

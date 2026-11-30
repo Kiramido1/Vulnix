@@ -115,7 +115,10 @@ def test_history_file_and_completion(session, tmp_path):
     assert history == tmp_path / "home" / "shell_history"
     readline.add_history("scan secrets")
     shell.save_history(history)
-    assert "scan secrets" in history.read_text() and (history.stat().st_mode & 0o777) == 0o600
+    readline.clear_history()
+    readline.read_history_file(history)  # GNU readline and libedit store the line differently; both read it back
+    assert readline.get_history_item(readline.get_current_history_length()) == "scan secrets"
+    assert (history.stat().st_mode & 0o777) == 0o600
     complete = readline.get_completer()
     assert [complete("sc", 0), complete("sc", 1)] == ["scan ", None]
     assert complete("ex", 0) == "exit "

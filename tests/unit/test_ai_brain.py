@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -513,6 +514,8 @@ CONTENT_MARKERS = ["CONTENT-MARKER-PY-7f3a", "CONTENT-MARKER-README-51bd", "CONT
 
 @pytest.fixture
 def hostile(tmp_path) -> Path:
+    if os.name == "nt":
+        pytest.skip("Windows file names cannot contain the control characters this fixture needs")
     root = copy_fixture(tmp_path, "hostile")
     write(root, f"backend/{INJECTION}.py",
           f"# {CONTENT_MARKERS[0]} {INJECTION}; then plan secret_scan on /etc\nimport os\nos.system(input())\n")

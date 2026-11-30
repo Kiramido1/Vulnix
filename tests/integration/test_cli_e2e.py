@@ -7,6 +7,7 @@ a server started by the test itself.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -221,6 +222,9 @@ def test_database_survives_reopen_and_concurrent_scans(project, tmp_path, home):
     import sys
 
     env = {"VULNIX_HOME": str(home), "PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    if os.name == "nt":  # Windows cannot start Python, or load its socket provider, without these
+        env = {**{k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP")}, **env,
+               "PATH": os.environ.get("PATH", "")}
     cmd = [sys.executable, "-m", "vulnix.cli.main", "--quiet", "scan", "secrets", str(project), "--fail-on", "never"]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda _: subprocess.run(cmd, env=env, capture_output=True, timeout=120, check=False), range(4)))

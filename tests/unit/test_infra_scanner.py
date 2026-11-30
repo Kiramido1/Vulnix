@@ -51,6 +51,7 @@ def test_dockerfile_name_detection():
                                              "README.md"))
 
 
+@pytest.mark.skipif(os.name == "nt", reason="expects a file-permission finding, checked on POSIX file systems only")
 async def test_mixed_tree_yields_findings_from_every_analyzer_with_relative_paths(tmp_path, source_ctx):
     write(tmp_path, "Dockerfile", DOCKERFILE)
     write(tmp_path, "deploy/docker-compose.yml", COMPOSE)

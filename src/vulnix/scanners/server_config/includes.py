@@ -39,6 +39,11 @@ class FsIncludeLoader:
         self.excluded = excluded or (lambda _rel: False)
         self.loaded: set[str] = set()  # every relative path handed to a parser
 
+    @staticmethod
+    def _absolute(pattern: str) -> bool:
+        """Server configuration uses POSIX paths whatever system the scan runs on ('/etc/nginx/...' on Windows too)."""
+        return pattern.startswith("/") or os.path.isabs(pattern)
+
     def _inside(self, path: str) -> bool:
         return os.path.commonpath([str(self.root), path]) == str(self.root)
 
@@ -46,7 +51,7 @@ class FsIncludeLoader:
         """Glob patterns to try (normalised, inside the root) and whether any was refused as outside."""
         refused = False
         out: list[str] = []
-        if os.path.isabs(pattern):
+        if self._absolute(pattern):
             parts = [p for p in pattern.split("/") if p]
             options = ["/".join(parts[i:]) for i in range(1, len(parts))]
             # A bare wildcard file name ('*.conf') would pull in every file of the configuration
@@ -88,7 +93,7 @@ class FsIncludeLoader:
         if not result.files:
             if refused and not candidates:
                 result.note = f"{current_file}: include '{pattern}' points outside the scan root and was not read"
-            elif os.path.isabs(pattern):
+            elif self._absolute(pattern):
                 result.note = (f"{current_file}: include '{pattern}' is an absolute path outside the scan root; "
                                "no matching file was found under the configuration directory")
             else:

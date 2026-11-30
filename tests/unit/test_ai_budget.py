@@ -121,8 +121,10 @@ async def test_http_413_and_400_carry_groqs_own_explanation(monkeypatch):
 
 def test_stored_scans_are_matched_to_the_exact_project():
     root = Path("/x/shop")
-    assert same_project("/x/shop", root) and same_project("/x/shop + https://a.example", root)
-    assert not same_project("/x/shop2", root) and not same_project("/x/shop/sub", root) and not same_project("/x", root)
+    stored = str(root)  # scans are stored under the platform's own spelling of the path
+    assert same_project(stored, root) and same_project(f"{stored} + https://a.example", root)
+    assert not same_project(stored + "2", root) and not same_project(str(root / "sub"), root)
+    assert not same_project(str(root.parent), root)
 
 
 def test_reset_header_is_read_in_every_format_groq_uses():

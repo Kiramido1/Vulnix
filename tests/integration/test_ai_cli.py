@@ -42,7 +42,11 @@ def no_network(monkeypatch):
     """Safety net: any attempt to open an outbound connection fails the test instead of leaving the machine."""
     attempts: list[object] = []
 
+    real_connect = socket.socket.connect
+
     def refuse(self, address, *args, **kwargs):
+        if sys.platform == "win32" and isinstance(address, tuple) and address[0] == "127.0.0.1":
+            return real_connect(self, address, *args, **kwargs)  # asyncio's own loopback socket pair on Windows
         attempts.append(address)
         raise OSError("network access is blocked in tests")
 

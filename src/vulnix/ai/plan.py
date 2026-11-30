@@ -9,6 +9,7 @@ is not already in the validated environment.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -103,7 +104,8 @@ def validate_plan(
         else:
             raw = step.target.strip()
             target = normalize_rel(raw)
-            if raw.startswith(("/", "~")) or ".." in target.split("/") or not _inside(root, target):
+            absolute = raw.startswith(("/", "~", "\\")) or re.match(r"[A-Za-z]:", raw) is not None  # POSIX, home, UNC, drive
+            if absolute or ".." in target.split("/") or not _inside(root, target):
                 result.rejected.append(Rejection(capability=cap.name, target=raw[:200], reason="path is outside the authorized scan root"))
                 continue
             if env.component(target) is None:

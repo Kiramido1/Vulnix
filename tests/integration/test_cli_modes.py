@@ -50,6 +50,7 @@ def test_mode_ai_without_key_and_without_terminal_is_refused_and_mode_unchanged(
     assert run("mode", "banana").exit_code == 2
 
 
+@pytest.mark.skipif(os.name == "nt", reason="file mode bits are a POSIX concept")
 def test_key_is_stored_owner_only_and_never_displayed(isolated):
     path = setup.store_key(FAKE_KEY)
     assert path == isolated / "credentials.json"
@@ -199,6 +200,7 @@ def test_banner_fits_narrow_terminals():
     assert "VULNIX" in buffer.getvalue() or "██╗" in buffer.getvalue()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="asserts the 0600 file mode")
 def test_key_set_accepts_the_key_as_argument_or_stdin_and_never_echoes_it(isolated, monkeypatch):
     result = run("key", "set", FAKE_KEY)
     assert result.exit_code == 0 and "Key stored" in result.output and "shell history" in result.output.replace("\n", " ")

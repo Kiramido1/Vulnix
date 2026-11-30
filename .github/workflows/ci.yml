@@ -51,9 +51,6 @@ jobs:
           uv run vulnix scan all tests/fixtures/vulnerable_app --no-network --fail-on never > "$env:RUNNER_TEMP\piped.txt"
           if ($LASTEXITCODE -ne 0) { throw "scan with redirected output failed" }
       - name: Test suite
-        # The suite was written on Linux; a few tests rely on POSIX permissions and symbolic links.
-        # Informational until those are marked, so it never hides the result of the smoke test above.
-        continue-on-error: true
         env:
           PYTHONUTF8: "1"
         run: uv run pytest
