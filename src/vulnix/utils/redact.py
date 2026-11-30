@@ -9,13 +9,16 @@ MASK = "[REDACTED]"
 _INLINE = [
     # key = "value" / key: value for sensitive-looking keys
     re.compile(
-        r"""(?ix)(\b[\w.-]*(?:pass(?:word|wd)?|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key|access[_-]?key)[\w.-]*\b
-            \s*["']?\s*[:=]\s*)(["']?)(?!(?:bearer|basic)\s)(?!\[REDACTED\])([^\s"',;]{4,})(\2)"""
+        r"""(?ix)(\b[\w.-]*(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|auth[_-]?(?:token|key|secret)|authorization
+            |credentials?|private[_-]?key|access[_-]?key)[\w.-]*\b
+            \s*["']?\s*[:=]\s*)(["']?)(?!(?:bearer|basic)\s)(?!\[REDACTED\])
+            (?!(?:true|false|null|none|nil|undefined|\d{1,6})\b["']?\s*(?:[,;)}\]]|$))   # flags and small numbers are not secrets
+            ([^\s"',;]{4,})(\2)"""
     ),
     re.compile(r"(?i)(\b(?:bearer|basic)\s+)([A-Za-z0-9._~+/=-]{8,})"),
     re.compile(r"(?i)(://[^/\s:@]+:)([^@\s/]+)(@)"),  # credentials in URLs
 ]
-_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL)
 _SENSITIVE_HEADERS = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token"}
 
 

@@ -1,0 +1,43 @@
+{
+    "_meta": {
+        "hash": {
+            "sha256": "0000"
+        },
+        "pipfile-spec": 6,
+        "sources": [
+            {
+                "name": "pypi",
+                "url": "https://pypi.org/simple",
+                "verify_ssl": true
+            }
+        ]
+    },
+    "default": {
+        "certifi": {
+            "hashes": [
+                "sha256:aaa",
+                "sha256:bbb"
+            ],
+            "index": "pypi",
+            "version": "==2023.7.22"
+        },
+        "internal-lib": {
+            "git": "https://github.com/acme/internal-lib.git",
+            "ref": "0a1b2c3d"
+        },
+        "Jinja2": {
+            "hashes": [
+                "sha256:ccc"
+            ],
+            "version": "==3.1.2"
+        }
+    },
+    "develop": {
+        "pytest": {
+            "hashes": [
+                "sha256:ddd"
+            ],
+            "version": "==7.4.3"
+        }
+    }
+}

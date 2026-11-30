@@ -1,0 +1,4 @@
+# Scanner fixtures are compared byte for byte and by line number: keep LF on every platform.
+* text=auto eol=lf
+*.png binary
+*.db binary

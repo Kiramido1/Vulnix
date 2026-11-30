@@ -1,9 +1,38 @@
+# Python
 .venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+build/
+dist/
 .pytest_cache/
 .ruff_cache/
+.coverage
+htmlcov/
+
+# Vulnix output and local state
+vulnix-reports/
+*.db
+*.db.lock
 reports/*
 !reports/.gitkeep
-*.db
-dist/
+!reports/audit/
+!reports/audit/**
+!reports/examples/
+!reports/examples/**
+
+# Secrets and local configuration
+.env
+.env.*
+!tests/fixtures/**/.env
+!tests/fixtures/**/.env.*
+!tests/corpus/**/.env
+!tests/corpus/**/.env.*
+credentials.json
+
+# Editors, OS, tooling
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+.hmind/

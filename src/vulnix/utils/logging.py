@@ -13,8 +13,9 @@ class RedactingFilter(logging.Filter):
         try:
             record.msg = redact_text(record.getMessage())
             record.args = None
-        except Exception:  # never let logging break a scan
-            pass
+        except Exception:  # noqa: BLE001 - logging must never break a scan...
+            # ...but an unredacted line must never be written either: withhold the message instead.
+            record.msg, record.args = "[log message withheld: redaction failed]", None
         return True
 
 

@@ -1,0 +1,13 @@
+services:
+  web:
+    build: .
+    privileged: true
+    network_mode: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      DB_PASSWORD: fixture-compose-password-1
+  db:
+    image: postgres:latest
+    ports:
+      - "5432:5432"

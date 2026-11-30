@@ -1,0 +1,8 @@
+PRETTY_NAME="Ubuntu 18.04.6 LTS"
+NAME="Ubuntu"
+VERSION_ID="18.04"
+VERSION="18.04.6 LTS (Bionic Beaver)"
+VERSION_CODENAME=bionic
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"

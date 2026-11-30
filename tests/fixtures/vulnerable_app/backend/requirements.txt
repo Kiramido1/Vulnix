@@ -1,0 +1,4 @@
+Django==3.2.0
+Flask==0.12.2
+PyYAML==5.3
+requests>=2.0

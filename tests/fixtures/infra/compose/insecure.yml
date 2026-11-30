@@ -1,0 +1,31 @@
+services:
+  web:
+    image: nginx
+    privileged: true
+    network_mode: host
+    pid: host
+    ipc: host
+    user: root
+    cap_add:
+      - NET_BIND_SERVICE
+      - SYS_ADMIN
+      - NET_ADMIN
+    security_opt:
+      - seccomp:unconfined
+      - apparmor=unconfined
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /etc:/host-etc
+      - ./data:/data
+    environment:
+      DB_PASSWORD: fixture-compose-password-1
+      DB_HOST: db
+  db:
+    image: postgres:latest
+    ports:
+      - "5432:5432"
+      - 22:22
+      - "127.0.0.1:6379:6379"
+    environment:
+      - POSTGRES_PASSWORD=fixture-compose-password-2
+      - POSTGRES_USER=shop

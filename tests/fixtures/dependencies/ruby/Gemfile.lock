@@ -1,0 +1,33 @@
+GIT
+  remote: https://github.com/acme/internal-gem.git
+  revision: 0a1b2c3d
+  specs:
+    internal-gem (0.2.0)
+      rack (>= 2.0)
+
+PATH
+  remote: .
+  specs:
+    myapp (0.1.0)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    nokogiri (1.15.4-x86_64-linux)
+      racc (~> 1.4)
+    racc (1.7.3)
+    rack (2.2.8)
+    rails (7.0.8)
+      rack (~> 2.0)
+      nokogiri (>= 1.6)
+
+PLATFORMS
+  x86_64-linux
+
+DEPENDENCIES
+  internal-gem!
+  myapp!
+  rails (~> 7.0)
+
+BUNDLED WITH
+   2.4.10

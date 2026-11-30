@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.orm import selectinload
 
 from vulnix.core.config import PROFILES
@@ -18,26 +18,21 @@ class ScanRepository:
 
     def ensure_profiles(self) -> None:
         with self.db.session() as s:
-            for name, settings in PROFILES.items():
-                if s.get(m.ScanProfile, name) is None:
-                    s.add(m.ScanProfile(name=name, settings=settings, builtin=True))
+            have = set(s.scalars(select(m.ScanProfile.name)))
+            missing = [{"name": n, "settings": v, "builtin": True} for n, v in PROFILES.items() if n not in have]
+            if missing:
+                s.execute(insert(m.ScanProfile).prefix_with("OR IGNORE"), missing)
 
     def save(self, report: ScanReport, *, project_identifier: str, project_name: str, asset_type: str) -> int:
         """Store a finished scan atomically; returns the scan run id."""
         self.ensure_profiles()
         with self.db.session() as s:
+            # OR IGNORE + re-select: two scans of the same project may be saving at the same moment.
+            s.execute(insert(m.Project).prefix_with("OR IGNORE"),
+                      [{"name": project_name, "identifier": project_identifier, "created_at": utcnow()}])
             project = s.scalar(select(m.Project).where(m.Project.identifier == project_identifier))
-            if project is None:
-                project = m.Project(name=project_name, identifier=project_identifier, created_at=utcnow())
-                s.add(project)
-                s.flush()
-            asset = s.scalar(
-                select(m.Asset).where(
-                    m.Asset.project_id == project.id, m.Asset.type == asset_type, m.Asset.identifier == report.target
-                )
-            )
-            if asset is None:
-                s.add(m.Asset(project_id=project.id, type=asset_type, identifier=report.target))
+            s.execute(insert(m.Asset).prefix_with("OR IGNORE"),
+                      [{"project_id": project.id, "type": asset_type, "identifier": report.target}])
             run = m.ScanRun(
                 project_id=project.id, command=report.command, target=report.target, profile=report.profile,
                 status=report.status, started_at=report.started_at, finished_at=report.finished_at,

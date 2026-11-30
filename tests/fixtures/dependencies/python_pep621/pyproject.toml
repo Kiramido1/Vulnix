@@ -1,0 +1,18 @@
+[project]
+name = "svc"
+version = "0.3.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.104,<1",
+    "pydantic==2.5.0",
+    "httpx[http2]~=0.25 ; python_version >= '3.9'",
+    "internal-sdk @ git+https://github.com/acme/internal-sdk.git@v2",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+dev = ["pytest>=7"]
+
+[dependency-groups]
+lint = ["ruff==0.1.6", {include-group = "test"}]
+test = ["coverage"]

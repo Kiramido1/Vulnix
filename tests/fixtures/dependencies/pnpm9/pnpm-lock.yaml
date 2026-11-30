@@ -1,0 +1,57 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+
+importers:
+
+  .:
+    dependencies:
+      '@scope/widgets':
+        specifier: ^1.0.0
+        version: 1.0.4(react@18.2.0)
+      react:
+        specifier: ^18.2.0
+        version: 18.2.0
+    devDependencies:
+      typescript:
+        specifier: ^5.0.0
+        version: 5.2.2
+
+packages:
+
+  '@scope/widgets@1.0.4':
+    resolution: {integrity: sha512-widgets}
+    peerDependencies:
+      react: ^18.0.0
+
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-jstokens}
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-loose}
+
+  react@18.2.0:
+    resolution: {integrity: sha512-react}
+
+  typescript@5.2.2:
+    resolution: {integrity: sha512-typescript}
+
+snapshots:
+
+  '@scope/widgets@1.0.4(react@18.2.0)':
+    dependencies:
+      loose-envify: 1.4.0
+      react: 18.2.0
+
+  js-tokens@4.0.0: {}
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  react@18.2.0:
+    dependencies:
+      loose-envify: 1.4.0
+
+  typescript@5.2.2: {}

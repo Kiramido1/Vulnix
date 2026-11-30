@@ -8,7 +8,16 @@ from __future__ import annotations
 
 import re
 
-from vulnix.models import Category, Component, Confidence, Evidence, EvidenceType, Finding, FindingStatus, Severity
+from vulnix.models import (
+    Category,
+    Component,
+    Confidence,
+    Evidence,
+    EvidenceType,
+    Finding,
+    FindingStatus,
+    Severity,
+)
 
 HeaderLines = list[tuple[str, str]]
 
@@ -180,7 +189,7 @@ class HeaderAnalyzer:
                         "Wildcard or scheme-only sources let scripts load from any host, defeating the allowlist.",
                         "List specific trusted origins, or use nonces with 'strict-dynamic'.",
                     )
-        obj = policy["object-src"] if "object-src" in policy else default
+        obj = policy.get("object-src", default)
         if obj is None or not all(s.lower() in ("'none'", "'self'") for s in obj):
             out["HDR-CSP-OBJECT-SRC"] = (
                 "CSP does not lock down plugins (object-src)", Severity.LOW,
@@ -190,8 +199,8 @@ class HeaderAnalyzer:
         if "base-uri" not in policy:
             out["HDR-CSP-BASE-URI"] = (
                 "CSP is missing base-uri", Severity.LOW,
-                "base-uri does not fall back to default-src; without it an injected <base> tag can redirect "
-                "relative script URLs (bypassing nonce-based policies).",
+                ("base-uri does not fall back to default-src; without it an injected <base> tag can redirect "
+                "relative script URLs (bypassing nonce-based policies)."),
                 "Add base-uri 'none' or base-uri 'self'.",
             )
         if "frame-ancestors" not in policy:
@@ -287,14 +296,13 @@ class HeaderAnalyzer:
             for v in self.by_name.get("content-security-policy", [])
             if "frame-ancestors" in self.parse_csp(v)
         ]
-        if csp_fa:
-            if all(any(s == "*" or s.lower() in ("http:", "https:") for s in fa) for fa in csp_fa):
-                self._add(
-                    "HDR-FRAME-ANCESTORS-WILDCARD", "CSP frame-ancestors allows any origin", Severity.MEDIUM,
-                    "frame-ancestors permits framing from any site.", "Restrict frame-ancestors to 'none', 'self' or named origins.",
-                    header="Content-Security-Policy", ref="csp", cwe="CWE-1021",
-                    impact="The page can be embedded by an attacker site (clickjacking).",
-                )
+        if csp_fa and all(any(s == "*" or s.lower() in ("http:", "https:") for s in fa) for fa in csp_fa):
+            self._add(
+                "HDR-FRAME-ANCESTORS-WILDCARD", "CSP frame-ancestors allows any origin", Severity.MEDIUM,
+                "frame-ancestors permits framing from any site.", "Restrict frame-ancestors to 'none', 'self' or named origins.",
+                header="Content-Security-Policy", ref="csp", cwe="CWE-1021",
+                impact="The page can be embedded by an attacker site (clickjacking).",
+            )
         if not xfo:
             if not csp_fa and self.is_html:
                 self._add(

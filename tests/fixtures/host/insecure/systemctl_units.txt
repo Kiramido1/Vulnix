@@ -1,0 +1,6 @@
+cron.service            loaded active running Regular background program processing daemon
+docker.service          loaded active running Docker Application Container Engine
+mysql.service           loaded active running MySQL Community Server
+nginx.service           loaded active running A high performance web server and a reverse proxy server
+ssh.service             loaded active running OpenBSD Secure Shell server
+vsftpd.service          loaded active running vsftpd FTP server

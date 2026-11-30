@@ -61,7 +61,45 @@ class CveRecord(BaseModel):
     kev_due_date: str | None = None
     kev_name: str | None = None
     kev_required_action: str | None = None
+    kev_vendor: str | None = None
+    kev_product: str | None = None
+    kev_ransomware: str | None = None
     has_nvd_data: bool = True
+    # CVE.org (official record) reconciliation, filled when read back from the store
+    state: str | None = None  # PUBLISHED | REJECTED as stated by CVE.org
+    cna: str | None = None  # assigning CNA short name
+    rejected: bool = False  # rejected by CVE.org or NVD: must not be reported as a vulnerability
+    provenance: dict[str, str] = Field(default_factory=dict)  # field -> source that supplied it
+
+
+class CveOrgRecord(BaseModel):
+    """The original CVE Record published by the CNA through CVE Services (CVE JSON 5.x)."""
+
+    cve_id: str
+    state: str  # PUBLISHED | REJECTED
+    data_version: str | None = None
+    cna: str | None = None
+    assigner_org_id: str | None = None
+    date_reserved: str | None = None
+    date_published: str | None = None
+    date_updated: str | None = None
+    date_rejected: str | None = None
+    title: str | None = None
+    description: str | None = None
+    rejected_reason: str | None = None
+    cwes: list[str] = Field(default_factory=list)
+    problem_types: list[str] = Field(default_factory=list)  # free-text problem types without a CWE id
+    references: list[str] = Field(default_factory=list)
+    affected: list[dict[str, Any]] = Field(default_factory=list)
+    cvss_score: float | None = None
+    cvss_vector: str | None = None
+    cvss_version: str | None = None
+    cvss_provider: str | None = None  # CNA short name or ADP that stated the score
+    adp: list[str] = Field(default_factory=list)
+
+    @property
+    def url(self) -> str:
+        return f"https://www.cve.org/CVERecord?id={self.cve_id}"
 
 
 class EpssRecord(BaseModel):
@@ -137,5 +175,8 @@ class SyncResult(BaseModel):
     added: int = 0
     updated: int = 0
     requests: int = 0
+    retrieved: int = 0  # records received from the source in this run
+    skipped: int = 0  # received but already current (or not applicable): nothing written
+    invalid: int = 0  # received but rejected by the parser
     error: str | None = None
     details: dict[str, Any] = Field(default_factory=dict)

@@ -10,12 +10,12 @@ intent.
 |---|---|---|
 | 1 | Environment inspection, API verification, architecture, schema, threat model | done |
 | 2 | Package, pinned environment (uv.lock), CLI, config + profiles, logging/audit, SQLite models, migrations, orchestration, finding normalization, risk scoring, scope-enforcing HTTP client | done |
-| 3 | Discovery, dependency parsers, secrets, source-code rules, infrastructure auditor | in progress |
-| 4 | Headers (done), cookies, CORS, TLS, fingerprinting, web-server checks, NGINX/Apache config audit, host audit | in progress |
-| 5 | Collectors: NVD, OSV, GHSA, KEV, EPSS, Exploit-DB; cached HTTP client; sync manager | in progress |
-| 6 | Version adapters, range evaluation, correlation engine, deduplication | in progress |
-| 7 | HTML / JSON / Markdown / SARIF reports, fixtures, regression and coverage tests | in progress |
-| 8 | README, CLI and module docs, config examples, known limitations, example reports | planned |
+| 3 | Discovery, dependency parsers, secrets, source-code rules, infrastructure auditor | done |
+| 4 | Headers (done), cookies, CORS, TLS, fingerprinting, web-server checks, NGINX/Apache config audit, host audit | done |
+| 5 | Collectors: NVD, OSV, GHSA, KEV, EPSS, Exploit-DB, CVE.org; cached HTTP client; sync manager | done |
+| 6 | Version adapters, range evaluation, correlation engine, deduplication, attack classification | done |
+| 7 | HTML / JSON / Markdown / SARIF reports, fixtures, regression and coverage tests | done |
+| 8 | README, CLI and module docs, config examples, known limitations, example reports | done |
 
 ## Order of work and why
 
@@ -32,3 +32,9 @@ intent.
 * No import of, or subprocess call to, any third-party security scanner
   (`tests/regression/test_no_external_scanners.py`).
 * Secrets never appear in reports (`tests/regression/test_no_secret_leak.py`).
+
+## After the audit
+
+See `reports/audit/FINAL_AUDIT_REPORT.md`. Next steps in priority order: run a public benchmark (OWASP Benchmark /
+Juliet) and publish the numbers; exercise the live and SSH modules against lab targets; validate SARIF against the
+official schema; inter-procedural taint for Python; package-rename data for correlation; parallel scanning.

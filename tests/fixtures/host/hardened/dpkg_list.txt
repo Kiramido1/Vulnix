@@ -1,0 +1,3 @@
+adduser	3.134	install ok installed
+openssl	3.0.11-1~deb12u2	install ok installed
+unattended-upgrades	2.9.1+nmu3	install ok installed

@@ -1,10 +1,12 @@
 from vulnix.models.finding import (
+    AttackProfile,
     Category,
     Component,
     Confidence,
     Evidence,
     EvidenceType,
     Finding,
+    FindingClass,
     FindingStatus,
     Intel,
     Risk,
@@ -13,6 +15,20 @@ from vulnix.models.finding import (
 from vulnix.models.inventory import Dependency, Ecosystem, TechEvidence, Technology
 
 __all__ = [
-    "Category", "Component", "Confidence", "Evidence", "EvidenceType", "Finding", "FindingStatus",
-    "Intel", "Risk", "Severity", "Dependency", "Ecosystem", "TechEvidence", "Technology",
+    "AttackProfile",
+    "Category",
+    "Component",
+    "Confidence",
+    "Dependency",
+    "Ecosystem",
+    "Evidence",
+    "EvidenceType",
+    "Finding",
+    "FindingClass",
+    "FindingStatus",
+    "Intel",
+    "Risk",
+    "Severity",
+    "TechEvidence",
+    "Technology",
 ]

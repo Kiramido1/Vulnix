@@ -1,0 +1,132 @@
+{
+  "Static analysis: Go": {
+    "tp": 6,
+    "fn": 0,
+    "fp": 0,
+    "tn": 4,
+    "missed": [],
+    "false_positives": [],
+    "unlabelled": [
+      "go/main.go:34 SECRET-GENERIC-API-KEY [MEDIUM]"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "Infrastructure": {
+    "tp": 23,
+    "fn": 0,
+    "fp": 0,
+    "tn": 13,
+    "missed": [],
+    "false_positives": [],
+    "unlabelled": [
+      "infra/Dockerfile:5 SECRET-GENERIC-API-KEY [MEDIUM]",
+      "infra/Dockerfile:3 INFRA-DOCKER-NO-HEALTHCHECK [INFO]",
+      "infra/compose.yml:24 INFRA-COMPOSE-NO-NEW-PRIVILEGES [INFO]",
+      "infra/compose.yml:29 INFRA-COMPOSE-NO-NEW-PRIVILEGES [INFO]",
+      "infra/compose.yml:3 INFRA-COMPOSE-NO-RESOURCE-LIMITS [INFO]",
+      "infra/compose.yml:24 INFRA-COMPOSE-NO-RESOURCE-LIMITS [INFO]",
+      "infra/compose.yml:29 INFRA-COMPOSE-NO-RESOURCE-LIMITS [INFO]",
+      "infra/k8s.yaml:21 INFRA-K8S-RUN-AS-ROOT [MEDIUM]",
+      "infra/k8s.yaml:21 INFRA-K8S-NO-RESOURCE-LIMITS [LOW]",
+      "infra/k8s.yaml:21 INFRA-K8S-READONLY-ROOTFS [LOW]",
+      "infra/k8s.yaml:13 INFRA-K8S-DEFAULT-SA-TOKEN [INFO]"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "Static analysis: Java": {
+    "tp": 7,
+    "fn": 0,
+    "fp": 0,
+    "tn": 4,
+    "missed": [],
+    "false_positives": [],
+    "unlabelled": [
+      "java/App.java:20 SECRET-GENERIC-PASSWORD [MEDIUM]"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "Static analysis: JavaScript/JSX": {
+    "tp": 13,
+    "fn": 0,
+    "fp": 0,
+    "tn": 14,
+    "missed": [],
+    "false_positives": [],
+    "unlabelled": [],
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "Static analysis: PHP": {
+    "tp": 9,
+    "fn": 1,
+    "fp": 0,
+    "tn": 7,
+    "missed": [
+      "php/index.php:14 AUTH-WEAK"
+    ],
+    "false_positives": [],
+    "unlabelled": [
+      "php/index.php:14 SAST-PHP-WEAK-CRYPTO [MEDIUM]",
+      "php/index.php:19 SECRET-GENERIC-PASSWORD [MEDIUM]"
+    ],
+    "precision": 1.0,
+    "recall": 0.9,
+    "f1": 0.947
+  },
+  "Static analysis: Python": {
+    "tp": 16,
+    "fn": 0,
+    "fp": 1,
+    "tn": 15,
+    "missed": [],
+    "false_positives": [
+      "python/views.py:62 SAST-PY-CMDI"
+    ],
+    "unlabelled": [
+      "python/views.py:171 SECRET-GENERIC-API-KEY [MEDIUM]"
+    ],
+    "precision": 0.941,
+    "recall": 1.0,
+    "f1": 0.97
+  },
+  "Secrets": {
+    "tp": 8,
+    "fn": 0,
+    "fp": 0,
+    "tn": 12,
+    "missed": [],
+    "false_positives": [],
+    "unlabelled": [
+      "secrets/config.env:1 INFRA-PERM-KEY-READABLE [MEDIUM]",
+      "secrets/keys.py:4 SAST-PY-HARDCODED-CREDENTIAL [HIGH]",
+      "secrets/keys.py:12 SECRET-AWS-ACCESS-KEY [INFO]"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "Server configuration": {
+    "tp": 11,
+    "fn": 0,
+    "fp": 0,
+    "tn": 7,
+    "missed": [],
+    "false_positives": [],
+    "unlabelled": [
+      "server/apache.conf:6 SRV-APACHE-MISSING-SECURITY-HEADERS [LOW]",
+      "server/apache.conf:14 SRV-APACHE-FOLLOWSYMLINKS [INFO]",
+      "server/nginx.conf:7 SRV-NGINX-MISSING-SECURITY-HEADERS [LOW]",
+      "server/nginx.conf:37 SRV-NGINX-PROXY-MISSING-HEADERS [INFO]"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  }
+}

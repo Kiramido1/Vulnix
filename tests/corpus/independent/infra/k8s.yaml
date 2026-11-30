@@ -1,0 +1,56 @@
+# EXPECT/SAFE labels refer to the line directly below them.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: report
+spec:
+  schedule: "0 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          # EXPECT[INFRA-K8S-HOST-PID]
+          hostPID: true
+          restartPolicy: Never
+          volumes:
+            - name: host
+              # EXPECT[INFRA-K8S-HOSTPATH]
+              hostPath:
+                path: /var/run/docker.sock
+          containers:
+            - name: job
+              image: registry.example.com/report:2.1.0
+              securityContext:
+                # EXPECT[INFRA-K8S-ALLOW-PRIV-ESCALATION]
+                allowPrivilegeEscalation: true
+                capabilities:
+                  # EXPECT[INFRA-K8S-CAPABILITIES]
+                  add: ["NET_ADMIN"]
+              env:
+                - name: DB_PASSWORD
+                  # EXPECT[INFRA-K8S-SECRET-IN-ENV]
+                  value: corpus-k8s-password-xyz789
+                - name: API_TOKEN
+                  # SAFE[INFRA-K8S-SECRET-IN-ENV]
+                  valueFrom:
+                    secretKeyRef: {name: api, key: token}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: too-much
+rules:
+  # EXPECT[INFRA-K8S-RBAC-WILDCARD]
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reader
+rules:
+  # SAFE[INFRA-K8S-RBAC-WILDCARD]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]

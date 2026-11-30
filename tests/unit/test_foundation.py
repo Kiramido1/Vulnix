@@ -10,11 +10,28 @@ from vulnix.core.config import load_settings
 from vulnix.core.errors import ConfigError, NetworkDisabledError, ScopeError
 from vulnix.core.net import host_in_scope, is_public_ip
 from vulnix.core.orchestrator import finalize_findings, run_scan
-from vulnix.core.scanner import ScanContext, ScanKind, Scanner, _REGISTRY
+from vulnix.core.scanner import _REGISTRY, ScanContext, ScanKind, Scanner
 from vulnix.database import Database
 from vulnix.database.repository import ScanRepository
-from vulnix.intelligence.records import AdvisoryRecord, AffectedPackage, CpeMatch, CveRecord, EpssRecord, ExploitRecord, KevRecord
-from vulnix.models import Category, Confidence, Evidence, EvidenceType, Finding, FindingStatus, Intel, Severity
+from vulnix.intelligence.records import (
+    AdvisoryRecord,
+    AffectedPackage,
+    CpeMatch,
+    CveRecord,
+    EpssRecord,
+    ExploitRecord,
+    KevRecord,
+)
+from vulnix.models import (
+    Category,
+    Confidence,
+    Evidence,
+    EvidenceType,
+    Finding,
+    FindingStatus,
+    Intel,
+    Severity,
+)
 from vulnix.risk.scoring import score_finding
 from vulnix.utils.redact import MASK, redact_headers, redact_text
 
@@ -168,7 +185,7 @@ def test_migrations_are_versioned_and_idempotent(tmp_path):
     Database(path).dispose()
     db = Database(path)  # reopening applies nothing new
     with db.engine.connect() as conn:
-        assert conn.exec_driver_sql("select count(*) from schema_version").scalar_one() == 1
+        assert conn.exec_driver_sql("select max(version), count(*) from schema_version").one() == (3, 3)
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
     assert db.integrity_ok()
     backup = db.backup(tmp_path / "bk" / "copy.db")
@@ -251,7 +268,7 @@ def test_store_sync_history_and_health(store):
     store.finish_sync(hid, "ok", added=3, cursor={"etag": "abc"})
     st = {s["name"]: s for s in store.source_status()}
     assert st["kev"]["status"] == "ok" and st["kev"]["consecutive_failures"] == 0 and st["kev"]["cursor"] == {"etag": "abc"}
-    assert set(st) == {"nvd", "osv", "ghsa", "kev", "epss", "exploitdb"}
+    assert set(st) == {"nvd", "osv", "ghsa", "kev", "epss", "exploitdb", "cveorg"}
     assert [h["status"] for h in store.sync_history()] == ["ok", "failed"]
 
 
@@ -268,8 +285,8 @@ def test_store_http_cache_expiry(store):
 
 # ----------------------------------------------------------------------------- risk
 def _f(**kw) -> Finding:
-    base = dict(rule_id="R", title="t", category=Category.DEPENDENCY, severity=Severity.HIGH, confidence=Confidence.HIGH,
-                status=FindingStatus.CONFIRMED, target="x")
+    base = {"rule_id": "R", "title": "t", "category": Category.DEPENDENCY, "severity": Severity.HIGH, "confidence": Confidence.HIGH,
+                "status": FindingStatus.CONFIRMED, "target": "x"}
     return Finding(**{**base, **kw})
 
 
@@ -384,3 +401,126 @@ def test_iter_files_respects_excludes_and_symlinks(settings, tmp_path):
     assert ctx.read_text(tmp_path / "bin.dat") is None and ctx.read_text(tmp_path / "missing") is None
     settings.max_file_bytes = 0
     assert ctx.read_text(tmp_path / "src" / "app.py") is None
+
+
+def test_same_secret_reported_by_several_engines_becomes_one_finding(settings):
+    def secret(rule, sev, line=7, scanner="x", tags=()):
+        return Finding(rule_id=rule, title=rule, category=Category.SECRET, severity=sev, target="app.py", scanner=scanner, tags=list(tags),
+                       evidence=[Evidence(type=EvidenceType.CODE, description="d", file="app.py", line=line, snippet="k = [REDACTED]")])
+
+    found = finalize_findings([
+        secret("SECRET-GENERIC-API-KEY", Severity.MEDIUM), secret("SAST-PY-HARDCODED-CREDENTIAL", Severity.HIGH),
+        secret("SECRET-GITHUB-TOKEN", Severity.MEDIUM, line=9), secret("SECRET-GENERIC-API-KEY", Severity.HIGH, line=9),
+        secret("SECRET-GENERIC-PASSWORD", Severity.MEDIUM, line=20),  # alone on its line: kept
+        secret("SECRET-GENERIC-PASSWORD", Severity.MEDIUM, line=7, tags=["git-history"]),  # history findings are separate facts
+        secret("SAST-PY-SQLI", Severity.HIGH, line=7),  # not a secret rule: untouched
+    ], ScanContext(settings=settings))
+    got = sorted((f.rule_id, f.evidence[0].line, f.severity.value, "git-history" in f.tags) for f in found)
+    assert got == [
+        ("SAST-PY-HARDCODED-CREDENTIAL", 7, "HIGH", False), ("SAST-PY-SQLI", 7, "HIGH", False), ("SECRET-GENERIC-PASSWORD", 7, "MEDIUM", True),
+        ("SECRET-GENERIC-PASSWORD", 20, "MEDIUM", False), ("SECRET-GITHUB-TOKEN", 9, "HIGH", False),
+    ]
+    kept = next(f for f in found if f.rule_id == "SECRET-GITHUB-TOKEN")
+    assert kept.tags == ["also-detected-by:SECRET-GENERIC-API-KEY"]  # the most specific description wins, highest severity kept
+
+
+@pytest.mark.parametrize("text", [
+    "rejectUnauthorized: false", "credentials: true,", "const agent = new https.Agent({ rejectUnauthorized: false });",
+    "token_expiry = 3600", "PASSWORD_MIN_LENGTH=12", "allow_credentials=True)", "authorized = check(user)",
+])
+def test_redaction_leaves_flags_and_settings_readable(text):
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize("text,secret", [
+    ("auth_token = 'zzTopSecretValue99'", "zzTopSecretValue99"), ("dbPassword: hunter2hunter2", "hunter2hunter2"),
+    ("credentials = 'user:pw-12345678'", "pw-12345678"), ("passphrase=correcthorsebattery", "correcthorsebattery"),
+    ("api-key: 123456789012345", "123456789012345"), ("secret = truely-not-a-boolean", "truely-not-a-boolean"),
+])
+def test_redaction_still_masks_real_values(text, secret):
+    assert secret not in redact_text(text) and MASK in redact_text(text)
+
+
+async def test_scanner_module_that_fails_to_import_is_reported_as_failed(settings, tmp_path, monkeypatch):
+    from vulnix.core import scanner as registry
+
+    monkeypatch.setitem(registry.LOAD_ERRORS, "vulnix.scanners.dependencies.scanner", "ImportError: cannot import name 'hygiene'")
+    monkeypatch.setattr(registry, "all_scanners", dict)
+    monkeypatch.setattr("vulnix.core.orchestrator.all_scanners", dict)
+    report = await run_scan(ScanContext(settings=settings, root=tmp_path), ["dependencies", "nope"], command="x", target="t")
+    mods = {m.name: m for m in report.modules}
+    assert mods["dependencies"].status == "failed" and "cannot import name 'hygiene'" in mods["dependencies"].reason
+    assert mods["nope"].status == "skipped" and report.status == "failed"
+
+
+def test_log_line_is_withheld_when_redaction_fails(monkeypatch):
+    import logging
+
+    from vulnix.utils import logging as vlog
+
+    def boom(_):
+        raise RuntimeError("regex engine exploded")
+
+    monkeypatch.setattr(vlog, "redact_text", boom)
+    record = logging.LogRecord("vulnix.x", logging.INFO, "f", 1, "password=%s", ("hunter2hunter2",), None)
+    assert vlog.RedactingFilter().filter(record) is True
+    assert "hunter2" not in record.getMessage() and "withheld" in record.getMessage()
+
+
+def test_virtualenvs_and_gitignored_directories_are_skipped_but_ignored_files_are_not(settings, tmp_path):
+    for rel in ("src/app.py", ".weird-venv/lib/x.py", "vendored/tool/y.py", "build-out/z.py", "sub/cache/k.py", ".env", "keep/.env"):
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("x")
+    (tmp_path / ".weird-venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (tmp_path / ".gitignore").write_text("# comment\nvendored/\n/build-out\ncache\n.env\n!keep/.env\n")
+    ctx = ScanContext(settings=settings, root=tmp_path)
+    assert [ctx.rel(p) for p in ctx.iter_files()] == [".env", ".gitignore", "keep/.env", "src/app.py"]
+    note = next(n for n in ctx.inventory.notes if n.startswith("Not scanned"))
+    assert ".weird-venv (virtual environment)" in note and "vendored (.gitignore)" in note and "--include-ignored" in note
+    assert sum(n.startswith("Not scanned") for n in ctx.inventory.notes) == 1  # one consolidated note
+    settings.include_ignored = True
+    everything = [ctx.rel(p) for p in ScanContext(settings=settings, root=tmp_path).iter_files()]
+    assert ".weird-venv/lib/x.py" in everything and "vendored/tool/y.py" in everything and "sub/cache/k.py" in everything
+
+
+def test_permission_checks_only_where_modes_are_real(monkeypatch):
+    from vulnix.scanners.infrastructure import permissions
+
+    monkeypatch.setattr(permissions, "filesystem_type", lambda path: "fuseblk")
+    assert permissions.modes_are_meaningful("/media/x") is False
+    monkeypatch.setattr(permissions, "filesystem_type", lambda path: "ext4")
+    assert permissions.modes_are_meaningful("/home/x") is True
+    monkeypatch.setattr(permissions, "filesystem_type", lambda path: None)
+    assert permissions.modes_are_meaningful("/x") is True  # unknown: keep checking
+
+
+def test_data_directory_follows_the_platform_convention(monkeypatch, tmp_path):
+    from vulnix.core.config import default_data_dir
+
+    monkeypatch.delenv("VULNIX_HOME", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    assert default_data_dir(windows=True) == tmp_path / "AppData" / "Local" / "vulnix"
+    assert default_data_dir(windows=False) == tmp_path / "xdg" / "vulnix"
+    monkeypatch.setenv("VULNIX_HOME", str(tmp_path / "custom"))
+    assert default_data_dir(windows=True) == default_data_dir(windows=False) == tmp_path / "custom"
+
+
+def test_excludes_from_a_config_file_add_to_the_built_in_list(tmp_path):
+    from vulnix.core.config import DEFAULT_EXCLUDES, load_settings
+
+    config = tmp_path / "vulnix.yaml"
+    config.write_text("excludes:\n  - docs/*\n  - node_modules\n", encoding="utf-8")
+    excludes = load_settings(config).excludes
+    assert excludes[: len(DEFAULT_EXCLUDES)] == list(DEFAULT_EXCLUDES) and excludes[-1] == "docs/*"
+    assert excludes.count("node_modules") == 1
+
+
+def test_no_network_keeps_the_ai_provider_off_even_with_a_key(monkeypatch):
+    from vulnix.cli.ai import make_provider
+    from vulnix.core.config import Settings
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_" + "unit" * 8)
+    assert make_provider(Settings(no_network=True)) is None
+    assert make_provider(Settings()) is not None

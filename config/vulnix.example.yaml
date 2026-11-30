@@ -1,0 +1,35 @@
+# Example configuration. Use with:  vulnix --config vulnix.yaml scan all ./project
+profile: standard            # quick | standard | deep | ci
+concurrency: 8
+min_severity: LOW            # INFO | LOW | MEDIUM | HIGH | CRITICAL
+business_criticality: normal # low | normal | high (feeds the risk score)
+excludes:                    # added to the built-in list (node_modules, .git, vendor, ...)
+  - docs/*
+  - "*.min.js"
+disabled_rules:
+  - INFRA-DOCKER-NO-HEALTHCHECK
+secrets_allowlist:           # regexes matched against the value and the line
+  - "EXAMPLE_ONLY_[A-Z0-9]+"
+http:
+  timeout: 10
+  rate_limit_per_sec: 10
+  max_redirects: 5
+scope:
+  allowed_hosts: ["staging.example.com", "*.staging.example.com"]
+  allow_private: false
+  allow_active: false
+intel:
+  cache_ttl_hours: 24
+  online_lookup: true
+  nvd_api_key_env: NVD_API_KEY      # name of the environment variable; the key itself is never stored here
+  github_token_env: GITHUB_TOKEN
+ai:                                 # optional AI brain (Groq); see docs/GROQ_CONFIGURATION.md
+  enabled: false                    # true = `vulnix scan all` uses the AI workflow without --ai
+  model: openai/gpt-oss-120b
+  fallback_model: openai/gpt-oss-20b
+  api_key_env: GROQ_API_KEY         # name of the environment variable; the key itself is never stored here
+  reasoning_effort: auto            # auto (low for planning, medium for review/answers) | low | medium | high
+  timeout: 60                       # seconds per request
+  max_retries: 3                    # attempts per model for one request
+  max_findings_in_context: 60       # finding summaries sent per review / ask request
+  max_review_rounds: 2              # corrective rounds per workflow

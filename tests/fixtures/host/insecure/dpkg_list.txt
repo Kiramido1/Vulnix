@@ -1,0 +1,5 @@
+adduser	3.116ubuntu1	install ok installed
+openssl	1.1.1-1ubuntu2.1~18.04.20	install ok installed
+nginx	1.14.0-0ubuntu1.11	install ok installed
+oldpkg	1.0-1	deinstall ok config-files
+vsftpd	3.0.3-9build1	install ok installed

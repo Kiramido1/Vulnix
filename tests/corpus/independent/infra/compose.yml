@@ -1,0 +1,35 @@
+# EXPECT/SAFE labels refer to the line directly below them.
+services:
+  app:
+    image: registry.example.com/app:1.4.2
+    # EXPECT[INFRA-COMPOSE-PRIVILEGED]
+    privileged: true
+    # EXPECT[INFRA-COMPOSE-HOST-PID]
+    pid: host
+    cap_add:
+      # EXPECT[INFRA-COMPOSE-CAP-ADD]
+      - SYS_ADMIN
+    volumes:
+      # EXPECT[INFRA-COMPOSE-SENSITIVE-MOUNT]
+      - /etc:/host-etc
+      # SAFE[INFRA-COMPOSE-SENSITIVE-MOUNT]
+      - appdata:/var/lib/app
+    environment:
+      # EXPECT[INFRA-COMPOSE-PLAINTEXT-SECRET]
+      - API_SECRET=corpus-compose-secret-123abc
+      # SAFE[INFRA-COMPOSE-PLAINTEXT-SECRET]
+      - API_TOKEN=${API_TOKEN}
+      # SAFE[INFRA-COMPOSE-PLAINTEXT-SECRET]
+      - LOG_LEVEL=info
+  cache:
+    image: redis:7.2.4
+    ports:
+      # EXPECT[INFRA-COMPOSE-PORT-ALL-INTERFACES]
+      - "6379:6379"
+  db:
+    image: postgres:16.2
+    ports:
+      # SAFE[INFRA-COMPOSE-PORT-ALL-INTERFACES]
+      - "127.0.0.1:5432:5432"
+volumes:
+  appdata: {}

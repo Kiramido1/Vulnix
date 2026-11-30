@@ -1,0 +1,530 @@
+{# Vulnix HTML report. Autoescape is ON: never apply |safe to data. No scripts, no external resources. #}
+{% macro sev(s) %}<span class="chip sev sev-{{ s|lower }}">{{ s }}</span>{% endmacro %}
+{% macro link(l) %}{% if l.url %}<a href="{{ l.url }}" rel="noopener noreferrer">{{ l.text }}</a>{% else %}<span class="plain">{{ l.text }}</span>{% endif %}{% endmacro %}
+{% macro field(fl) %}
+    <div{% if fl.kind == 'small' %} class="small"{% endif %}><dt>{{ fl.label }}</dt><dd>
+      {% if fl.kind in ('list', 'small') and fl.values|length > 1 %}
+      <ul>{% for v in fl.values %}<li>{{ link(v) }}</li>{% endfor %}</ul>
+      {% elif fl.kind == 'prose' %}
+      <p class="prose">{{ fl.values[0].text }}</p>
+      {% else %}
+      {% for v in fl.values %}{{ link(v) }}{% if not loop.last %}, {% endif %}{% endfor %}
+      {% endif %}
+      {% if fl.note %}<p class="note">{{ fl.note }}</p>{% endif %}
+    </dd></div>
+{% endmacro %}
+{% macro evidence_item(e, limit) %}
+    <div class="evidence-item">
+      <p><span class="chip">{{ e.type }}</span> {{ e.description }}</p>
+      <p>Location: {% if e.location %}<code>{{ e.location }}</code>{% else %}not available (no file location recorded){% endif %}</p>
+      {% if e.snippet %}<pre><code>{{ e.snippet }}</code></pre>{% endif %}
+      {% if e.redacted %}<p class="muted">Sensitive values in this evidence were redacted by the scanner.</p>{% endif %}
+      {% if e.data %}
+      <dl class="kv">
+        {% for key, value in e.data[:limit] %}
+        <div><dt>{{ key }}</dt><dd><code>{{ value }}</code></dd></div>
+        {% endfor %}
+      </dl>
+      {% if e.data|length > limit %}<p class="note">{{ e.data|length - limit }} more data field(s) are listed under Technical Evidence.</p>{% endif %}
+      {% endif %}
+    </div>
+{% endmacro %}
+{% macro card(c) %}
+{% set f = c.finding %}
+<article class="card edge-{{ f.severity.value|lower }}" id="{{ c.anchor }}" data-finding-id="{{ c.ref }}" data-severity="{{ f.severity.value }}" data-finding-class="{{ c.class_label }}">
+  <h3><span class="fid">{{ c.ref }}</span> {{ f.title }}</h3>
+  <p class="chips">
+    {{ sev(f.severity.value) }}
+    <span class="chip">Confidence: {{ f.confidence.value }}</span>
+    <span class="chip status">Status: {{ c.status_label }}</span>
+    <span class="chip cls cls-{{ c.class_key }}">Class: {{ c.class_label }}</span>
+    {% for tag, label in c.badges %}
+    <span class="chip badge badge-{{ 'kev' if tag == 'KNOWN_EXPLOITED' else 'exploit' }}">{{ label }}</span>
+    {% endfor %}
+    {% for tag in c.tags %}
+    <span class="chip tag">{{ tag }}</span>
+    {% endfor %}
+  </p>
+  {% for g in c.groups %}
+  {% if loop.index == 2 %}
+  <h4>Description</h4>
+  <p class="prose">{{ f.description or 'not available' }}</p>
+  {% endif %}
+  <h4>{{ g.title }}</h4>
+  <dl class="kv g-{{ g.key }}">
+    {% for fl in g.fields %}
+    {{ field(fl) }}
+    {% endfor %}
+  </dl>
+  {% endfor %}
+  <h4>Technical evidence</h4>
+  {% if c.evidence %}
+  {% for e in c.evidence %}
+  {{ evidence_item(e, 8) }}
+  {% endfor %}
+  {% else %}
+  <p class="muted">not available (no evidence was recorded for this finding)</p>
+  {% endif %}
+  <h4>Remediation</h4>
+  <p class="prose">{{ f.remediation or 'not available' }}</p>
+  <h4>Risk</h4>
+  <dl class="kv g-risk">
+    {% for fl in c.risk %}
+    {{ field(fl) }}
+    {% endfor %}
+  </dl>
+  <h4>References</h4>
+  {% if c.references %}
+  <ul class="refs">
+    {% for l in c.references %}
+    <li>{{ link(l) }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">none recorded</p>
+  {% endif %}
+  <h4>Source attribution</h4>
+  {% if c.provenance %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Source attribution for {{ c.ref }}">
+    <table>
+      <thead><tr><th scope="col">Source</th><th scope="col">Contributed</th><th scope="col">Reference</th></tr></thead>
+      <tbody>
+        {% for p in c.provenance %}
+        <tr><th scope="row">{{ p.source }}</th><td>{{ p.contributed }}</td><td>{{ link(p.reference) }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">not available (no source attribution was recorded for this finding)</p>
+  {% endif %}
+  <p class="more"><a href="#evidence-{{ c.anchor }}">All evidence data for {{ c.ref }}</a></p>
+</article>
+{% endmacro %}
+{% macro reflist(items, empty) %}
+  {% if items %}
+  <ul>
+    {% for i in items %}
+    <li><a href="#{{ i.anchor }}">{{ i.ref }}</a> {{ i.title }} ({{ i.severity }}, risk score {{ i.score }}{% if i.note %}, {{ i.note }}{% endif %})</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">{{ empty }}</p>
+  {% endif %}
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="generator" content="vulnix {{ version }}">
+<title>{{ view.title }} - {{ view.generated_for }}</title>
+<style>
+:root {
+  --bg: #f5f6f8; --surface: #ffffff; --text: #1b2330; --muted: #515c6b; --border: #d3d9e2;
+  --link: #0b4fb3; --code-bg: #eef1f5; --warn-bg: #fff4d6; --warn-border: #8a5a00; --warn-text: #4a3000;
+  --head-bg: #16202e; --head-text: #f2f5f9; --head-muted: #b9c4d3;
+  --critical: #7a0f2b; --high: #b3261e; --medium: #8a5a00; --low: #1f5fa8; --info: #4a5560;
+  --kev: #5b1a8f; --exploit: #99400a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11161d; --surface: #1a212b; --text: #e6ebf2; --muted: #a9b4c3; --border: #364252;
+    --link: #8fbcff; --code-bg: #232c38; --warn-bg: #3a2c05; --warn-border: #e0a92e; --warn-text: #ffe7a8;
+    --head-bg: #0b1017; --head-text: #f2f5f9; --head-muted: #b9c4d3;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); overflow-wrap: anywhere;
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+a { color: var(--link); }
+a:focus-visible, summary:focus-visible, .table-wrap:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: .875em; }
+code { background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; padding: .75rem; margin: .5rem 0;
+  overflow-x: auto; overflow-wrap: normal; white-space: pre; max-width: 100%; }
+pre code { background: none; padding: 0; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 1rem; top: 1rem; background: var(--surface); padding: .5rem 1rem; z-index: 2; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 1rem; }
+.masthead { background: var(--head-bg); color: var(--head-text); padding: 1.75rem 0 1.5rem; }
+.masthead h1 { margin: 0 0 .35rem; font-size: 1.7rem; line-height: 1.2; }
+.masthead p { margin: .15rem 0; color: var(--head-muted); }
+.masthead code { background: rgba(255, 255, 255, .12); color: var(--head-text); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .6rem; margin: 1.1rem 0 0; padding: 0; list-style: none; }
+.tile { border-radius: 8px; padding: .6rem .8rem; color: #fff; }
+.tile .n { display: block; font-size: 1.7rem; font-weight: 700; line-height: 1.1; }
+.tile .l { font-size: .8rem; letter-spacing: .04em; font-weight: 600; }
+.tile.total { background: #33415a; }
+.sev-critical, .tile.t-critical { background: var(--critical); }
+.sev-high, .tile.t-high { background: var(--high); }
+.sev-medium, .tile.t-medium { background: var(--medium); }
+.sev-low, .tile.t-low { background: var(--low); }
+.sev-info, .tile.t-info { background: var(--info); }
+.toc { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin: 1.25rem 0; }
+.toc-title { font-weight: 700; margin: 0 0 .4rem; }
+.toc ol { margin: 0; padding-left: 1.4rem; columns: 2 18rem; column-gap: 2rem; }
+.toc li { break-inside: avoid; padding: .1rem 0; }
+.count { color: var(--muted); font-size: .875em; }
+section { margin: 2rem 0; }
+h2 { font-size: 1.4rem; margin: 0 0 .75rem; padding-bottom: .35rem; border-bottom: 2px solid var(--border); line-height: 1.25; }
+h3 { font-size: 1.1rem; margin: 0 0 .5rem; line-height: 1.35; }
+h4 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 1rem 0 .25rem; }
+p { margin: .4rem 0; }
+.prose { white-space: pre-line; max-width: 78ch; }
+.muted, .empty { color: var(--muted); }
+.empty { background: var(--surface); border: 1px dashed var(--border); border-radius: 8px; padding: .75rem 1rem; }
+.warning { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); border-left-width: 6px;
+  border-radius: 6px; padding: .75rem 1rem; margin: .9rem 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--info); border-radius: 8px;
+  padding: 1rem 1.15rem; margin: 0 0 1rem; }
+.edge-critical { border-left-color: var(--critical); } .edge-high { border-left-color: var(--high); }
+.edge-medium { border-left-color: var(--medium); } .edge-low { border-left-color: var(--low); }
+.fid { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; color: var(--muted); margin-right: .35rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .25rem 0 .75rem; }
+.chip { display: inline-block; border: 1px solid var(--border); border-radius: 999px; padding: .08rem .6rem; font-size: .78rem;
+  font-weight: 600; line-height: 1.5; background: var(--surface); color: var(--text); }
+.chip.sev { color: #fff; border-color: transparent; letter-spacing: .03em; }
+.chip.badge { color: #fff; border-color: transparent; }
+.badge-kev { background: var(--kev); } .badge-exploit { background: var(--exploit); }
+.chip.tag { font-weight: 500; color: var(--muted); }
+.chip.cls { border-width: 2px; border-color: var(--text); }
+.note { font-size: .82rem; color: var(--muted); margin: .15rem 0 0; }
+.small dt, .small dd { font-size: .8rem; color: var(--muted); }
+.kv dd > ul { margin: 0; padding-left: 1.1rem; }
+.kv dd > .prose { margin: 0; }
+dl { margin: 0; }
+.meta, .kv { display: grid; gap: .2rem .9rem; }
+.meta div, .kv div { display: grid; grid-template-columns: 10.5rem minmax(0, 1fr); gap: .75rem; }
+dt { color: var(--muted); font-size: .875rem; } dd { margin: 0; min-width: 0; }
+.refs, .card ul { margin: .25rem 0; padding-left: 1.25rem; }
+.more { font-size: .875rem; margin-top: .9rem; }
+details { margin: .4rem 0; } summary { cursor: pointer; font-weight: 600; }
+.table-wrap { overflow-x: auto; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin: .75rem 0; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+caption { text-align: left; padding: .6rem .75rem 0; color: var(--muted); font-size: .85rem; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .75rem; border-bottom: 1px solid var(--border); }
+thead th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); white-space: nowrap; }
+tbody tr:last-child > * { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td ul { margin: 0; padding-left: 1.1rem; }
+.evidence-item { border-top: 1px solid var(--border); padding-top: .6rem; margin-top: .6rem; }
+.remedy { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: .8rem 1rem; margin: 0 0 .75rem; }
+ol.remedies { padding-left: 0; list-style: none; counter-reset: r; }
+ol.remedies > li { counter-increment: r; }
+ol.remedies > li > p:first-child::before { content: counter(r) ". "; font-weight: 700; }
+footer { color: var(--muted); font-size: .85rem; border-top: 1px solid var(--border); padding: 1rem 0 2rem; margin-top: 2rem; }
+@media (max-width: 560px) {
+  .meta div, .kv div { grid-template-columns: 1fr; gap: 0; margin-bottom: .35rem; }
+  .masthead h1 { font-size: 1.35rem; }
+  .card { padding: .85rem; }
+}
+@media print {
+  :root { --bg: #fff; --surface: #fff; --text: #000; --muted: #333; --border: #999; --link: #000; --code-bg: #f2f2f2;
+    --warn-bg: #fff; --warn-text: #000; --warn-border: #000; --head-bg: #fff; --head-text: #000; --head-muted: #333; }
+  body { font-size: 10.5pt; }
+  .skip { display: none; }
+  .masthead code { background: none; }
+  .card, .remedy, .evidence-item, tr, .tile, .warning { break-inside: avoid; page-break-inside: avoid; }
+  h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+  details > * { display: block; }
+  details::details-content { display: block; content-visibility: visible; height: auto; }
+  .table-wrap { overflow: visible; }
+  pre { white-space: pre-wrap; overflow: visible; }
+  .chip, .tile { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  a { text-decoration: none; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to report content</a>
+<header class="masthead">
+  <div class="wrap">
+    <h1>{{ view.title }}</h1>
+    <p>Target: <code>{{ view.generated_for }}</code></p>
+    <p>Scan status: {{ view.scope.status }} &middot; Run: {{ view.run_id }} &middot; Finished: {{ generated }} &middot; vulnix {{ version }}</p>
+    <ul class="tiles" aria-label="Findings by severity">
+      <li class="tile total"><span class="n">{{ view.summary.total }}</span><span class="l">TOTAL FINDINGS</span></li>
+      {% for name, count in view.summary.by_severity %}
+      <li class="tile t-{{ name|lower }}"><span class="n">{{ count }}</span><span class="l">{{ name }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+</header>
+<div class="wrap">
+<nav class="toc" aria-label="Table of contents">
+  <p class="toc-title">Contents</p>
+  <ol>
+    {% for anchor, title in sections %}
+    <li><a href="#{{ anchor }}">{{ title }}</a></li>
+    {% endfor %}
+  </ol>
+</nav>
+<main id="main">
+
+<section aria-labelledby="executive-summary">
+  <h2 id="executive-summary">Executive Summary</h2>
+  <p class="prose">{{ view.summary.posture }}</p>
+  {% if view.summary.partial %}
+  <p class="warning" role="note"><strong>Warning: incomplete assessment.</strong> {{ view.summary.partial_statement }}</p>
+  {% endif %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Summary indicators">
+    <table>
+      <caption>Key indicators</caption>
+      <thead><tr><th scope="col">Indicator</th><th scope="col" class="num">Count</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Total findings</th><td class="num">{{ view.summary.total }}</td></tr>
+        {% for name, count in view.summary.by_severity %}
+        <tr><th scope="row">{{ sev(name) }} findings</th><td class="num">{{ count }}</td></tr>
+        {% endfor %}
+        {% for name, count in view.summary.by_status %}
+        <tr><th scope="row">Status: {{ name }}</th><td class="num">{{ count }}</td></tr>
+        {% endfor %}
+        {% for name, count in view.summary.by_class %}
+        <tr><th scope="row">Class: {{ name }}</th><td class="num">{{ count }}</td></tr>
+        {% endfor %}
+        <tr><th scope="row">Findings referencing a known-exploited vulnerability (CISA KEV)</th><td class="num">{{ view.summary.known_exploited }}</td></tr>
+        <tr><th scope="row">Findings referencing a CVE with public exploit code</th><td class="num">{{ view.summary.public_exploit }}</td></tr>
+        <tr><th scope="row">Modules completed</th><td class="num">{{ view.summary.modules_ok }}</td></tr>
+        <tr><th scope="row">Modules failed</th><td class="num">{{ view.summary.modules_failed }}</td></tr>
+        <tr><th scope="row">Modules skipped</th><td class="num">{{ view.summary.modules_skipped }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="findings-by-class">Findings by class</h3>
+  <p class="muted">The class says what kind of statement a finding makes. It is separate from severity: a confirmed
+    finding was observed directly, a potential one is a pattern or heuristic match that needs manual verification, and an
+    intelligence-only indicator means an advisory exists whose applicability to this target is not established.</p>
+  <dl class="kv classes">
+    {% for g in view.classes %}
+    <div><dt>{{ g.title }} ({{ g.items|length }})</dt><dd>
+      {% if g.items %}{% for i in g.items %}<a href="#{{ i.anchor }}">{{ i.ref }}</a>{% if i.note %} ({{ i.note }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}none{% endif %}
+    </dd></div>
+    {% endfor %}
+  </dl>
+  <h3>Top risks</h3>
+  {% if view.summary.top_risks %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Top risks">
+    <table>
+      <thead><tr><th scope="col">Finding</th><th scope="col">Title</th><th scope="col">Severity</th><th scope="col">Priority</th><th scope="col" class="num">Risk score</th></tr></thead>
+      <tbody>
+        {% for t in view.summary.top_risks %}
+        <tr><th scope="row"><a href="#{{ t.anchor }}">{{ t.ref }}</a></th><td>{{ t.title }}</td><td>{{ sev(t.severity) }}</td><td>{{ t.priority }}</td><td class="num">{{ t.score }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No scored findings to rank.</p>
+  {% endif %}
+  <h3>Known exploited vulnerabilities (CISA KEV)</h3>
+  {{ reflist(view.summary.kev, 'None: no finding references a vulnerability listed in the CISA KEV catalogue.') }}
+  <h3>Findings with public exploit references</h3>
+  {{ reflist(view.summary.exploits, 'None: no finding references a vulnerability with a public exploit entry.') }}
+  {% if view.summary.exploits %}<p class="muted">{{ view.exploit_caveat }}</p>{% endif %}
+  <h3>Most affected components</h3>
+  {% if view.summary.components %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Most affected components">
+    <table>
+      <thead><tr><th scope="col">Package / file / asset</th><th scope="col">Kind</th><th scope="col">Component</th><th scope="col" class="num">Findings</th><th scope="col">Finding ids</th></tr></thead>
+      <tbody>
+        {% for r in view.summary.components %}
+        <tr><th scope="row"><code>{{ r.name }}</code></th><td>{{ r.kind }}</td><td>{{ r.components }}</td><td class="num">{{ r.count }}</td><td>{{ r.refs|join(', ') }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No findings, so no component is affected.</p>
+  {% endif %}
+  <h3>Recommended remediation priorities</h3>
+  {% if view.summary.priorities %}
+  <ol>
+    {% for r in view.summary.priorities %}
+    <li>{{ r.text }} <span class="muted">(highest risk score addressed: {{ r.max_score }}; fixes {{ r.refs|join(', ') }})</span></li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty">No remediation actions are recommended by this scan.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="assessment-scope">
+  <h2 id="assessment-scope">Assessment Scope</h2>
+  <dl class="kv">
+    <div><dt>Target</dt><dd><code>{{ view.scope.target }}</code></dd></div>
+    <div><dt>Command</dt><dd><code>{{ view.scope.command }}</code></dd></div>
+    <div><dt>Scan status</dt><dd>{{ view.scope.status }}</dd></div>
+    <div><dt>Modules requested</dt><dd>{{ view.scope.modules_requested|join(', ') or 'none' }}</dd></div>
+    <div><dt>Modules completed</dt><dd>{{ view.scope.modules_completed|join(', ') or 'none' }}</dd></div>
+  </dl>
+  <h3>Not assessed</h3>
+  {% if view.scope.not_assessed %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Modules that did not complete">
+    <table>
+      <thead><tr><th scope="col">Module</th><th scope="col">Status</th><th scope="col">Reason</th></tr></thead>
+      <tbody>
+        {% for n in view.scope.not_assessed %}
+        <tr><th scope="row">{{ n.module }}</th><td>{{ n.status }}</td><td>{{ n.reason }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">Every requested module completed.</p>
+  {% endif %}
+  <h3>Notes and limitations</h3>
+  {% if view.scope.notes %}
+  <ul>
+    {% for n in view.scope.notes %}
+    <li>{{ n }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No notes were recorded.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="scan-configuration">
+  <h2 id="scan-configuration">Scan Configuration</h2>
+  <dl class="kv">
+    {% for label, value in view.config %}
+    <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+
+<section aria-labelledby="technology-inventory">
+  <h2 id="technology-inventory">Technology Inventory</h2>
+  {% if view.technologies %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Technology inventory">
+    <table>
+      <thead><tr><th scope="col">Technology</th><th scope="col">Category</th><th scope="col">Version</th><th scope="col">Confidence</th><th scope="col">Root</th><th scope="col">Evidence</th></tr></thead>
+      <tbody>
+        {% for t in view.technologies %}
+        <tr><th scope="row">{{ t.name }}</th><td>{{ t.category }}</td><td>{{ t.version }}</td><td>{{ t.confidence }}</td><td><code>{{ t.root }}</code></td><td>{{ t.evidence }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No technologies were identified by this scan.</p>
+  {% endif %}
+</section>
+
+{% for s in view.finding_sections %}
+<section aria-labelledby="{{ s.anchor }}" class="findings">
+  <h2 id="{{ s.anchor }}">{{ s.title }} <span class="count">({{ s.cards|length }})</span></h2>
+  {% if s.cards %}
+  {% if s.note %}<p class="warning" role="note">{{ s.note }}</p>{% endif %}
+  {% for c in s.cards %}
+  {{ card(c) }}
+  {% endfor %}
+  {% else %}
+  <p class="empty">{{ s.empty_message }}</p>
+  {% endif %}
+</section>
+
+{% endfor %}
+<section aria-labelledby="cve-intelligence">
+  <h2 id="cve-intelligence">CVE Intelligence</h2>
+  {% if view.cves %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="CVE intelligence">
+    <table>
+      <thead><tr><th scope="col">CVE</th><th scope="col">Package</th><th scope="col">CVSS (source)</th><th scope="col">EPSS</th><th scope="col">KEV</th><th scope="col" class="num">Public exploits</th><th scope="col">Fixed versions</th><th scope="col">Findings</th></tr></thead>
+      <tbody>
+        {% for c in view.cves %}
+        <tr><th scope="row">{{ link(c.cve) }}</th><td>{{ c.packages }}</td><td>{{ c.cvss }}</td><td>{{ c.epss }}</td><td>{{ c.kev }}</td><td class="num">{{ c.exploit_count }}</td><td>{{ c.fixed }}</td><td>{{ c.refs|join(', ') }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No finding in this report references a CVE.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="exploit-availability">
+  <h2 id="exploit-availability">Exploit Availability</h2>
+  <p class="warning" role="note">{{ view.exploit_caveat }}</p>
+  {% if view.exploits %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Exploit availability">
+    <table>
+      <thead><tr><th scope="col">CVE</th><th scope="col">EDB id</th><th scope="col">Title</th><th scope="col">Type</th><th scope="col">Platform</th><th scope="col">Verified</th><th scope="col">Reference</th></tr></thead>
+      <tbody>
+        {% for e in view.exploits %}
+        <tr><th scope="row">{{ e.cve }}</th><td>{{ e.edb_id }}</td><td>{{ e.title }}</td><td>{{ e.type }}</td><td>{{ e.platform }}</td><td>{{ e.verified }}</td><td>{% if e.url %}<a href="{{ e.url }}" rel="noopener noreferrer">{{ e.url }}</a>{% else %}not available{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No public exploit entries were correlated with the findings in this report.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="risk-prioritization">
+  <h2 id="risk-prioritization">Risk Prioritization</h2>
+  <p class="muted">The custom risk score orders remediation work. It never replaces the original severity, which is shown alongside.</p>
+  {% if view.risks %}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Risk prioritization">
+    <table>
+      <thead><tr><th scope="col">Finding</th><th scope="col">Title</th><th scope="col">Priority</th><th scope="col" class="num">Risk score</th><th scope="col">Original severity</th><th scope="col">CVSS (source)</th><th scope="col">Rationale</th></tr></thead>
+      <tbody>
+        {% for r in view.risks %}
+        <tr><th scope="row"><a href="#{{ r.anchor }}">{{ r.ref }}</a></th><td>{{ r.title }}</td><td>{{ r.priority }}</td><td class="num">{{ r.score }}</td><td>{{ sev(r.severity) }}</td><td>{{ r.cvss }}</td>
+          <td>{% if r.rationale %}<ul>{% for line in r.rationale %}<li>{{ line }}</li>{% endfor %}</ul>{% else %}none recorded{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No findings to prioritise.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="remediation-recommendations">
+  <h2 id="remediation-recommendations">Remediation Recommendations</h2>
+  {% if view.remediations %}
+  <ol class="remedies">
+    {% for r in view.remediations %}
+    <li class="remedy">
+      <p class="prose">{{ r.text }}</p>
+      <p class="muted">Highest risk score addressed: {{ r.max_score }} &middot; Fixes: {{ r.refs|join(', ') }}</p>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty">No remediation actions are recommended by this scan.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="technical-evidence">
+  <h2 id="technical-evidence">Technical Evidence</h2>
+  {% if view.evidence %}
+  {% for b in view.evidence %}
+  <details class="card" open id="{{ b.anchor }}">
+    <summary>{{ b.ref }} &middot; {{ b.title }}</summary>
+    {% if not b.items %}<p class="muted">No evidence was recorded for this finding.</p>{% endif %}
+    {% for e in b.items %}
+    {{ evidence_item(e, 100000) }}
+    {% endfor %}
+  </details>
+  {% endfor %}
+  {% else %}
+  <p class="empty">No findings, so there is no evidence to show.</p>
+  {% endif %}
+</section>
+
+</main>
+<footer>
+  Generated by vulnix {{ version }}. Findings reflect only the checks that ran against the stated target at scan time;
+  statuses marked Potential or Unverified advisory need manual verification.
+</footer>
+</div>
+</body>
+</html>

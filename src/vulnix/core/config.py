@@ -14,6 +14,7 @@ from vulnix.core.errors import ConfigError
 DEFAULT_EXCLUDES = [
     ".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".nuxt",
     "vendor", "target", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "coverage", ".idea", ".vscode",
+    "site-packages", "test-results", "playwright-report", "dist-*", ".hmind",
 ]
 
 
@@ -39,6 +40,22 @@ class IntelSettings(BaseModel):
     online_lookup: bool = True  # query OSV for unknown packages during a scan
 
 
+class AISettings(BaseModel):
+    """Central AI brain (Groq). Off unless enabled here or requested with --ai / an AI command."""
+
+    enabled: bool = False
+    provider: str = "groq"
+    model: str = "openai/gpt-oss-120b"
+    fallback_model: str = "openai/gpt-oss-20b"
+    api_key_env: str = "GROQ_API_KEY"  # the key itself is never stored in configuration
+    reasoning_effort: str = "auto"  # auto (low for planning, medium for review/answers) | low | medium | high
+    timeout: float = 60.0
+    max_retries: int = 3
+    max_findings_in_context: int = 60  # findings summarised for the model per request
+    max_review_rounds: int = 2  # corrective rounds the AI may request
+    remember_project: bool = True  # keep workflow history locally for follow-up questions
+
+
 class Settings(BaseModel):
     data_dir: Path = Field(default_factory=lambda: default_data_dir())
     concurrency: int = 8
@@ -47,11 +64,13 @@ class Settings(BaseModel):
     max_file_bytes: int = 1_500_000
     min_severity: str = "INFO"
     no_network: bool = False
+    include_ignored: bool = False  # also scan directories ignored by .gitignore and virtual environments
     profile: str = "standard"
     business_criticality: str = "normal"  # low | normal | high - feeds the risk score
     http: HttpSettings = Field(default_factory=HttpSettings)
     scope: ScopeSettings = Field(default_factory=ScopeSettings)
     intel: IntelSettings = Field(default_factory=IntelSettings)
+    ai: AISettings = Field(default_factory=AISettings)
     disabled_rules: list[str] = Field(default_factory=list)
     secrets_allowlist: list[str] = Field(default_factory=list)  # regexes; matches are ignored
 
@@ -68,10 +87,14 @@ PROFILES: dict[str, dict[str, Any]] = {
 }
 
 
-def default_data_dir() -> Path:
+def default_data_dir(*, windows: bool | None = None) -> Path:
+    """Where Vulnix keeps its database, cache and key: VULNIX_HOME, else the platform's per-user data folder."""
     if env := os.environ.get("VULNIX_HOME"):
         return Path(env)
-    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    if os.name == "nt" if windows is None else windows:
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(base) / "vulnix"
 
 
@@ -110,6 +133,8 @@ def load_settings(
     data = _deep_merge(data, profiles[prof])
     data["profile"] = prof
     data = _deep_merge(data, overrides or {})
+    if isinstance(data.get("excludes"), list):  # the user's list adds to the built-in one: node_modules stays excluded
+        data["excludes"] = list(dict.fromkeys([*DEFAULT_EXCLUDES, *(str(e) for e in data["excludes"])]))
     try:
         return Settings.model_validate(data)
     except Exception as exc:  # pydantic.ValidationError

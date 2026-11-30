@@ -43,7 +43,9 @@ def score_finding(finding: Finding, *, internet_facing: bool | None = None, busi
     """Compute the prioritisation score. ``internet_facing`` is None when unknown."""
     rationale: list[str] = []
     factors: dict[str, float] = {}
+    unknowns: list[str] = []
     intel = finding.intel
+    has_cve = bool(finding.cve_ids)
 
     if intel and intel.cvss_score is not None:
         base = intel.cvss_score * 10
@@ -51,6 +53,8 @@ def score_finding(finding: Finding, *, internet_facing: bool | None = None, busi
     else:
         base = SEVERITY_BASE[finding.severity]
         rationale.append(f"Base {base:.0f}/100 from scanner severity {finding.severity.value} (no CVSS score)")
+        if has_cve:
+            unknowns.append("CVSS score unavailable for this CVE: base taken from the advisory/scanner severity label")
     factors["base"] = round(base, 2)
 
     exploitation = 0.0
@@ -72,6 +76,22 @@ def score_finding(finding: Finding, *, internet_facing: bool | None = None, busi
                     f"+{exploitation:.0f} exploitation: public exploit metadata exists in Exploit-DB "
                     "(availability of an exploit does not prove this target is exploitable)"
                 )
+        if intel.cvss_vector:
+            rationale.append(
+                "Attack prerequisites (privileges, user interaction, complexity) are already part of the CVSS base "
+                f"score ({intel.cvss_vector}); they are not counted a second time"
+            )
+        if has_cve and intel.epss_score is None:
+            unknowns.append("EPSS score unavailable: contributes 0 (unknown, not 'unlikely')")
+        if finding.status is FindingStatus.UNVERIFIED_ADVISORY and (intel.public_exploits or intel.known_exploited):
+            rationale.append(
+                "Exploit intelligence is included, but applicability to this target is unconfirmed, so the evidence "
+                "multiplier below reduces its weight"
+            )
+    elif has_cve:
+        unknowns.append("No intelligence available for this CVE (sources not synchronized or offline)")
+    if finding.package and not finding.package_version and finding.category is Category.DEPENDENCY:
+        unknowns.append("Installed version unknown: only a declared range is available")
     factors["exploitation"] = round(exploitation, 2)
 
     if finding.status is FindingStatus.RUNTIME_EXPOSURE_CONFIRMED:
@@ -104,4 +124,4 @@ def score_finding(finding: Finding, *, internet_facing: bool | None = None, busi
 
     score = min(100.0, max(0.0, (base * 0.60 + exploitation + exposure) * evidence_mult * business_mult))
     score = round(score, 1)
-    return Risk(score=score, priority=priority_for(score), rationale=rationale, factors=factors)
+    return Risk(score=score, priority=priority_for(score), rationale=rationale, factors=factors, unknowns=unknowns)

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import String, cast, delete, func, or_, select
+from sqlalchemy import String, cast, delete, func, insert, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from vulnix.database import models as m
@@ -15,6 +15,7 @@ from vulnix.intelligence.records import (
     AdvisoryRecord,
     AffectedPackage,
     CpeMatch,
+    CveOrgRecord,
     CveRecord,
     EpssRecord,
     ExploitRecord,
@@ -27,6 +28,7 @@ SOURCES: dict[str, str] = {
     "ghsa": "https://api.github.com/advisories",
     "kev": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
     "epss": "https://api.first.org/data/v1/epss",
+    "cveorg": "https://cveawg.mitre.org/api/cve/",
     "exploitdb": "https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv",
 }
 
@@ -57,9 +59,10 @@ class IntelStore:
     def ensure_sources(self) -> None:
         with self.db.session() as s:
             existing = set(s.scalars(select(m.IntelligenceSource.name)))
-            for name, url in SOURCES.items():
-                if name not in existing:
-                    s.add(m.IntelligenceSource(name=name, url=url))
+            missing = [{"name": n, "url": u, "status": "never", "consecutive_failures": 0, "record_count": 0, "cursor": {}}
+                       for n, u in SOURCES.items() if n not in existing]
+            if missing:  # OR IGNORE: another process may be seeding the same rows right now
+                s.execute(insert(m.IntelligenceSource).prefix_with("OR IGNORE"), missing)
 
     def begin_sync(self, source: str) -> int:
         with self.db.session() as s:
@@ -81,12 +84,17 @@ class IntelStore:
         error: str | None = None,
         details: dict[str, Any] | None = None,
         cursor: dict[str, Any] | None = None,
+        retrieved: int = 0,
+        skipped: int = 0,
+        invalid: int = 0,
+        rate_limit: dict[str, Any] | None = None,
     ) -> None:
         with self.db.session() as s:
             row = s.get(m.SynchronizationHistory, history_id)
             row.finished_at, row.status = utcnow(), status
             row.added, row.updated, row.requests = added, updated, requests
             row.error, row.details = error, details or {}
+            row.retrieved, row.skipped, row.invalid = retrieved, skipped, invalid
             src = s.get(m.IntelligenceSource, row.source)
             if status in ("ok", "not_modified"):
                 src.status, src.last_success, src.last_error, src.consecutive_failures = "ok", utcnow(), None, 0
@@ -95,6 +103,8 @@ class IntelStore:
             else:
                 src.status, src.last_error = "failed", error
                 src.consecutive_failures += 1
+            if rate_limit:
+                src.rate_limit = rate_limit
             if cursor is not None:
                 src.cursor = {**(src.cursor or {}), **cursor}
             src.record_count = self._count(s, row.source)
@@ -109,6 +119,8 @@ class IntelStore:
             return s.scalar(select(func.count()).select_from(m.Cve).where(m.Cve.kev.is_(True))) or 0
         if source == "exploitdb":
             return s.scalar(select(func.count()).select_from(m.Exploit)) or 0
+        if source == "cveorg":
+            return s.scalar(select(func.count()).select_from(m.CveOrgRow)) or 0
         return s.scalar(select(func.count()).select_from(m.Advisory).where(m.Advisory.source == source)) or 0
 
     def get_cursor(self, source: str) -> dict[str, Any]:
@@ -116,23 +128,35 @@ class IntelStore:
             return dict(s.get(m.IntelligenceSource, source).cursor or {})
 
     def source_status(self) -> list[dict[str, Any]]:
+        """Health of every source plus the counters of its most recent run."""
         with self.db.session() as s:
-            return [
-                {
+            out = []
+            for r in s.scalars(select(m.IntelligenceSource).order_by(m.IntelligenceSource.name)):
+                last = s.scalar(
+                    select(m.SynchronizationHistory).where(m.SynchronizationHistory.source == r.name)
+                    .order_by(m.SynchronizationHistory.id.desc()).limit(1)
+                )
+                out.append({
                     "name": r.name, "url": r.url, "status": r.status, "last_attempt": r.last_attempt,
                     "last_success": r.last_success, "last_error": r.last_error,
                     "consecutive_failures": r.consecutive_failures, "record_count": r.record_count,
-                    "cursor": dict(r.cursor or {}),
-                }
-                for r in s.scalars(select(m.IntelligenceSource).order_by(m.IntelligenceSource.name))
-            ]
+                    "cursor": dict(r.cursor or {}), "rate_limit": dict(r.rate_limit or {}) or None,
+                    "last_run": None if last is None else {
+                        "status": last.status, "started_at": last.started_at, "finished_at": last.finished_at,
+                        "retrieved": last.retrieved, "added": last.added, "updated": last.updated,
+                        "skipped": last.skipped, "invalid": last.invalid, "requests": last.requests,
+                        "error": last.error,
+                    },
+                })
+            return out
 
     def sync_history(self, limit: int = 20) -> list[dict[str, Any]]:
         with self.db.session() as s:
             q = select(m.SynchronizationHistory).order_by(m.SynchronizationHistory.id.desc()).limit(limit)
             return [
                 {"source": r.source, "started_at": r.started_at, "finished_at": r.finished_at, "status": r.status,
-                 "added": r.added, "updated": r.updated, "requests": r.requests, "error": r.error}
+                 "retrieved": r.retrieved, "added": r.added, "updated": r.updated, "skipped": r.skipped,
+                 "invalid": r.invalid, "requests": r.requests, "error": r.error}
                 for r in s.scalars(q)
             ]
 
@@ -169,6 +193,45 @@ class IntelStore:
                     for c in rec.cpe_matches
                 ]
         return added, updated
+
+    def upsert_cveorg(self, records: list[CveOrgRecord]) -> tuple[int, int]:
+        """Store official CVE.org records. NVD columns of the ``cves`` row are never touched."""
+        added = updated = 0
+        with self.db.session() as s:
+            for rec in {r.cve_id: r for r in records}.values():
+                if s.get(m.Cve, rec.cve_id) is None:
+                    s.add(m.Cve(cve_id=rec.cve_id))  # anchor row so the CVE is known to lookups
+                row = s.get(m.CveOrgRow, rec.cve_id)
+                if row is None:
+                    row = m.CveOrgRow(cve_id=rec.cve_id, state=rec.state, data={}, fetched_at=utcnow())
+                    s.add(row)
+                    added += 1
+                elif row.date_updated == rec.date_updated and row.state == rec.state:
+                    row.fetched_at = utcnow()
+                    continue
+                else:
+                    updated += 1
+                row.state, row.date_updated, row.cna = rec.state, rec.date_updated, rec.cna
+                row.data, row.fetched_at = rec.model_dump(mode="json"), utcnow()
+        return added, updated
+
+    def get_cveorg(self, cve_ids: list[str]) -> dict[str, CveOrgRecord]:
+        ids = sorted({c.upper() for c in cve_ids})
+        if not ids:
+            return {}
+        with self.db.session() as s:
+            rows = s.scalars(select(m.CveOrgRow).where(m.CveOrgRow.cve_id.in_(ids)))
+            return {row.cve_id: CveOrgRecord.model_validate(row.data) for row in rows}
+
+    def cves_missing_cveorg(self, cve_ids: list[str] | None = None, max_age: timedelta | None = None) -> list[str]:
+        """CVE ids (default: every cached CVE) with no CVE.org record, or one older than ``max_age``."""
+        with self.db.session() as s:
+            ids = sorted({c.upper() for c in cve_ids}) if cve_ids is not None else sorted(s.scalars(select(m.Cve.cve_id)))
+            q = select(m.CveOrgRow.cve_id)
+            if max_age is not None:
+                q = q.where(m.CveOrgRow.fetched_at > utcnow() - max_age)
+            have = set(s.scalars(q))
+        return [c for c in ids if c not in have]
 
     def upsert_epss(self, records: list[EpssRecord]) -> tuple[int, int]:
         added = updated = 0
@@ -344,7 +407,7 @@ class IntelStore:
             return {}
         with self.db.session() as s:
             q = select(m.Cve).where(m.Cve.cve_id.in_(ids)).options(selectinload(m.Cve.cpe_matches))
-            return {row.cve_id: self._cve(row) for row in s.scalars(q)}
+            return {rec.cve_id: rec for rec in self._cves(s, list(s.scalars(q)))}
 
     def cves_missing_nvd(self, cve_ids: list[str]) -> list[str]:
         ids = sorted({c.upper() for c in cve_ids})
@@ -359,6 +422,22 @@ class IntelStore:
             fresh = set(s.scalars(select(m.Cve.cve_id).where(m.Cve.cve_id.in_(ids), m.Cve.epss_synced_at > cutoff)))
         return [c for c in ids if c not in fresh]
 
+    def all_cve_ids(self) -> list[str]:
+        """Every CVE id present in the cache, whatever source introduced it."""
+        with self.db.session() as s:
+            return list(s.scalars(select(m.Cve.cve_id).order_by(m.Cve.cve_id)))
+
+    def cves_without_nvd(self) -> list[str]:
+        """Cached CVE ids (from KEV/EPSS/advisories) that have no NVD data yet."""
+        with self.db.session() as s:
+            return list(s.scalars(select(m.Cve.cve_id).where(m.Cve.nvd_synced_at.is_(None)).order_by(m.Cve.cve_id)))
+
+    def package_lookups(self) -> list[tuple[str, str, str]]:
+        """(ecosystem, package, version) of every package version checked online so far."""
+        with self.db.session() as s:
+            q = select(m.PackageLookup.ecosystem, m.PackageLookup.package, m.PackageLookup.version).order_by(m.PackageLookup.id)
+            return [(e, p, v) for e, p, v in s.execute(q)]
+
     def cves_for_product(self, product: str, vendor: str | None = None) -> list[CveRecord]:
         """CVEs whose NVD configuration names this CPE product (application part only)."""
         with self.db.session() as s:
@@ -366,7 +445,7 @@ class IntelStore:
             if vendor:
                 sub = sub.where(m.CveCpeMatch.vendor == vendor.lower())
             q = select(m.Cve).where(m.Cve.cve_id.in_(sub.distinct())).options(selectinload(m.Cve.cpe_matches))
-            return [self._cve(row) for row in s.scalars(q)]
+            return self._cves(s, list(s.scalars(q)))
 
     def exploits_for_cves(self, cve_ids: list[str]) -> dict[str, list[ExploitRecord]]:
         ids = sorted({c.upper() for c in cve_ids})
@@ -420,7 +499,7 @@ class IntelStore:
                 .order_by(m.Advisory.published.desc())
                 .limit(limit)
             )
-            return {"cves": [self._cve(r) for r in s.scalars(cq)], "advisories": [self._advisory(r) for r in s.scalars(aq)]}
+            return {"cves": self._cves(s, list(s.scalars(cq))), "advisories": [self._advisory(r) for r in s.scalars(aq)]}
 
     # ------------------------------------------------------------------ http cache
     def cache_get(self, key: str) -> dict[str, Any] | None:
@@ -455,6 +534,15 @@ class IntelStore:
             return res.rowcount or 0
 
     # ------------------------------------------------------------------ mapping
+    def _cves(self, s: Session, rows: list[m.Cve]) -> list[CveRecord]:
+        """Map rows to records and reconcile each with its CVE.org record when one is cached."""
+        ids = [row.cve_id for row in rows]
+        org = {}
+        if ids:
+            org = {r.cve_id: CveOrgRecord.model_validate(r.data)
+                   for r in s.scalars(select(m.CveOrgRow).where(m.CveOrgRow.cve_id.in_(ids)))}
+        return [reconcile(self._cve(row), org.get(row.cve_id)) for row in rows]
+
     @staticmethod
     def _cve(row: m.Cve) -> CveRecord:
         return CveRecord(
@@ -471,6 +559,7 @@ class IntelStore:
             epss_score=row.epss_score, epss_percentile=row.epss_percentile, epss_date=row.epss_date,
             kev=bool(row.kev), kev_date_added=row.kev_date_added, kev_due_date=row.kev_due_date,
             kev_name=row.kev_name, kev_required_action=row.kev_required_action,
+            kev_vendor=row.kev_vendor, kev_product=row.kev_product, kev_ransomware=row.kev_ransomware,
             has_nvd_data=row.nvd_synced_at is not None,
         )
 
@@ -499,8 +588,51 @@ class IntelStore:
         )
 
 
+def reconcile(rec: CveRecord, org: CveOrgRecord | None) -> CveRecord:
+    """Merge the NVD view of a CVE with the official CVE.org record without losing detail.
+
+    Precedence: NVD keeps every field it supplies (its CVSS assessment, CPE configurations and
+    analysed description are the more detailed data). CVE.org fills what NVD lacks and always
+    supplies CNA attribution and record state. ``provenance`` names the source of each field.
+    A record rejected by either source is flagged ``rejected``.
+    """
+    prov: dict[str, str] = {}
+    if rec.has_nvd_data:
+        for name in ("description", "cvss_score", "published"):
+            if getattr(rec, name) is not None:
+                prov[name] = "nvd"
+        if rec.cwes:
+            prov["cwes"] = "nvd"
+    nvd_rejected = (rec.vuln_status or "").strip().lower() == "rejected"
+    if org is not None:
+        rec.state, rec.cna = org.state, org.cna
+        prov["state"] = prov["cna"] = "cve.org"
+        if not rec.description and org.description:
+            rec.description, prov["description"] = org.description, "cve.org"
+        if rec.cvss_score is None and org.cvss_score is not None:
+            rec.cvss_score, rec.cvss_vector, rec.cvss_version = org.cvss_score, org.cvss_vector, org.cvss_version
+            rec.cvss_source = f"{org.cvss_provider or 'CNA'} (via CVE.org)"
+            prov["cvss_score"] = "cve.org"
+        if not rec.published and org.date_published:
+            rec.published, prov["published"] = org.date_published, "cve.org"
+        extra = [c for c in org.cwes if c not in rec.cwes]
+        if extra:
+            prov["cwes"] = "nvd+cve.org" if rec.cwes else "cve.org"
+            rec.cwes = rec.cwes + extra
+        if org.references:
+            seen = set(rec.references)
+            rec.references = rec.references + [u for u in org.references if u not in seen]
+    rec.rejected = nvd_rejected or (org is not None and org.state == "REJECTED")
+    if rec.epss_score is not None:
+        prov["epss"] = "epss"
+    if rec.kev:
+        prov["kev"] = "kev"
+    rec.provenance = prov
+    return rec
+
+
 def _like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-__all__ = ["IntelStore", "SOURCES", "normalize_name", "is_cve_id", "datetime"]
+__all__ = ["SOURCES", "IntelStore", "is_cve_id", "normalize_name", "reconcile"]

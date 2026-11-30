@@ -1,0 +1,16 @@
+# insecure sshd_config (file form)
+Include /etc/ssh/sshd_config.d/*.conf
+Port 22
+Protocol 2,1
+PermitRootLogin yes
+PermitRootLogin no
+PermitEmptyPasswords yes
+X11Forwarding yes
+MaxAuthTries 10
+HostbasedAuthentication yes
+IgnoreRhosts no
+PermitUserEnvironment yes
+Ciphers aes128-ctr,aes256-cbc
+MACs hmac-sha2-256,hmac-md5
+KexAlgorithms +diffie-hellman-group1-sha1
+Subsystem sftp /usr/lib/openssh/sftp-server

@@ -20,6 +20,7 @@ import socket
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Self
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -45,7 +46,7 @@ class HttpResponse:
     http_version: str = ""
     resolved_ip: str = ""
     elapsed: float = 0.0
-    history: list["HttpResponse"] = field(default_factory=list)
+    history: list[HttpResponse] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -129,7 +130,7 @@ class SafeHttpClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def __aenter__(self) -> "SafeHttpClient":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *exc: object) -> None:

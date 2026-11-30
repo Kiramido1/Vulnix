@@ -25,7 +25,7 @@ class Severity(StrEnum):
         return _SEVERITY_ORDER.index(self)
 
     @classmethod
-    def from_cvss(cls, score: float | None) -> "Severity":
+    def from_cvss(cls, score: float | None) -> Severity:
         if score is None:
             return cls.INFO
         if score >= 9.0:
@@ -113,17 +113,55 @@ class Intel(BaseModel):
     cvss_score: float | None = None
     cvss_vector: str | None = None
     cvss_source: str | None = None
+    cvss_version: str | None = None
+    cna: str | None = None  # assigning CNA according to CVE.org
+    rejected_cves: list[str] = Field(default_factory=list)  # aliases withdrawn by CVE.org / NVD
     original_severity: Severity | None = None
     epss_score: float | None = None
     epss_percentile: float | None = None
+    epss_date: str | None = None
     known_exploited: bool = False
     kev_date_added: str | None = None
     kev_due_date: str | None = None
+    kev_required_action: str | None = None
+    kev_ransomware: str | None = None
     public_exploits: list[dict[str, Any]] = Field(default_factory=list)  # {edb_id,title,type,platform,verified}
     affected_range: str | None = None
     fixed_versions: list[str] = Field(default_factory=list)
     advisory_ids: list[str] = Field(default_factory=list)
     sources: list[str] = Field(default_factory=list)
+
+
+class FindingClass(StrEnum):
+    """What kind of statement a finding makes. Kept apart from severity and from status."""
+
+    CONFIRMED_VULNERABILITY = "CONFIRMED_VULNERABILITY"
+    POTENTIAL_VULNERABILITY = "POTENTIAL_VULNERABILITY"
+    CONFIGURATION_WEAKNESS = "CONFIGURATION_WEAKNESS"
+    INFORMATIONAL = "INFORMATIONAL"
+    INTELLIGENCE_ONLY = "INTELLIGENCE_ONLY"  # an advisory exists; applicability to this target is not established
+
+
+class AttackProfile(BaseModel):
+    """Attack-type and impact classification. Every mapping names its basis; nothing is guessed."""
+
+    finding_class: FindingClass
+    vulnerability_type: str | None = None  # e.g. "SQL Injection"
+    attack_type: str | None = None  # e.g. "Database Injection"
+    owasp: list[str] = Field(default_factory=list)  # OWASP Top 10 2021
+    owasp_api: list[str] = Field(default_factory=list)  # OWASP API Security Top 10 2023
+    capec: list[str] = Field(default_factory=list)
+    mitre_attack: list[str] = Field(default_factory=list)
+    attack_scenario: str = ""
+    prerequisites: list[str] = Field(default_factory=list)
+    potential_impact: list[str] = Field(default_factory=list)
+    cia: dict[str, str] = Field(default_factory=dict)  # confidentiality/integrity/availability -> HIGH|LOW|NONE|UNKNOWN
+    cia_basis: str | None = None  # where the CIA rating came from
+    business_impact: str = ""
+    exploit_available: bool = False  # public exploit metadata exists (not proof of exploitability here)
+    known_exploited: bool = False  # exploitation in the wild confirmed by CISA KEV
+    mapping_basis: list[str] = Field(default_factory=list)
+    unmapped: list[str] = Field(default_factory=list)  # frameworks for which no verified mapping exists
 
 
 class Risk(BaseModel):
@@ -133,6 +171,7 @@ class Risk(BaseModel):
     priority: str  # P1..P4
     rationale: list[str] = Field(default_factory=list)
     factors: dict[str, float] = Field(default_factory=dict)
+    unknowns: list[str] = Field(default_factory=list)  # inputs that were unavailable (never silently defaulted)
 
 
 class Finding(BaseModel):
@@ -158,7 +197,9 @@ class Finding(BaseModel):
     references: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)  # e.g. PUBLIC_EXPLOIT_AVAILABLE, KNOWN_EXPLOITED
     intel: Intel | None = None
+    attack: AttackProfile | None = None
     risk: Risk | None = None
+    source_provenance: list[dict[str, str]] = Field(default_factory=list)  # {source, contributed, reference}
 
     @property
     def fingerprint(self) -> str:
@@ -167,7 +208,9 @@ class Finding(BaseModel):
         if self.evidence:
             e = self.evidence[0]
             loc = f"{e.file or ''}:{e.line or ''}"
+        advisories = ",".join(sorted(self.intel.advisory_ids)) if self.intel and not self.cve_ids else ""
         raw = "|".join(
-            [self.rule_id, self.target, loc, self.package or "", self.package_version or "", ",".join(sorted(self.cve_ids))]
+            [self.rule_id, self.target, loc, self.package or "", self.package_version or "",
+             ",".join(sorted(self.cve_ids)), advisories]
         )
         return hashlib.sha256(raw.encode()).hexdigest()[:32]

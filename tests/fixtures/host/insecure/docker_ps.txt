@@ -1,0 +1,2 @@
+{"Command":"\"docker-entrypoint.sh\"","ID":"3f2a9c1d0b7e","Image":"redis:6","Names":"cache","Ports":"127.0.0.1:6379->6379/tcp","State":"running","Status":"Up 3 days"}
+{"Command":"\"/app/run\"","ID":"9a8b7c6d5e4f","Image":"shop/api:1.4","Names":"api","Ports":"","State":"running","Status":"Up 3 days"}

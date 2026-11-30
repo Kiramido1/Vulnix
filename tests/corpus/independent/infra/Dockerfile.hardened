@@ -1,0 +1,12 @@
+# The whole file is SAFE: any finding above INFO here is a false positive.
+FROM node:22.11.0-bookworm-slim@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+FROM node:22.11.0-bookworm-slim@sha256:0000000000000000000000000000000000000000000000000000000000000000
+WORKDIR /app
+COPY --from=build /app/node_modules ./node_modules
+COPY server.js ./
+USER node
+HEALTHCHECK CMD ["node", "-e", "process.exit(0)"]
+CMD ["node", "server.js"]

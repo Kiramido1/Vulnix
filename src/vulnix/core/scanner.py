@@ -63,12 +63,73 @@ class ScanContext:
         except ValueError:
             return str(path)
 
+    # -- directories that are not the project's own code ---------------------------------------
+    def _gitignored_dir_patterns(self) -> list[tuple[str, bool]]:
+        """(pattern, anchored) entries of the root .gitignore, read once. Negations are ignored."""
+        cached = getattr(self, "_ignore_cache", None)
+        if cached is not None:
+            return cached
+        patterns: list[tuple[str, bool]] = []
+        ignore = self.root / ".gitignore" if self.root is not None and self.root.is_dir() else None
+        if ignore is not None and ignore.is_file():
+            try:
+                lines = ignore.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                lines = []
+            for raw in lines:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                negated = line.startswith("!")
+                line = line[1:] if negated else line
+                anchored = line.startswith("/") or "/" in line.rstrip("/")
+                pattern = line.strip("/")
+                if negated:  # a re-included path keeps its directory (and its parents) in scope
+                    self.__dict__.setdefault("_reincluded", []).append(pattern.rstrip("/*"))
+                elif pattern and pattern not in ("*", "**"):
+                    patterns.append((pattern, anchored))
+        self._ignore_cache = patterns
+        return patterns
+
+    def auto_skip_reason(self, directory: Path, rel_dir: str) -> str | None:
+        """Why a directory is not scanned by default: a virtual environment, or ignored by .gitignore.
+
+        Individually ignored *files* (for example ``.env``) are still scanned: that is where secrets live.
+        """
+        if self.settings.include_ignored:
+            return None
+        if (directory / "pyvenv.cfg").is_file():
+            return "virtual environment"
+        name = rel_dir.rsplit("/", 1)[-1]
+        patterns = self._gitignored_dir_patterns()
+        if any(kept == rel_dir or kept.startswith(rel_dir + "/") for kept in self.__dict__.get("_reincluded", [])):
+            return None
+        for pattern, anchored in patterns:
+            if fnmatch.fnmatch(rel_dir, pattern) if anchored else fnmatch.fnmatch(name, pattern):
+                return ".gitignore"
+        return None
+
+    def _keep_dir(self, directory: Path, rel_dir: str) -> bool:
+        reason = self.auto_skip_reason(directory, rel_dir)
+        if reason is None:
+            return True
+        skipped: dict[str, str] = self.__dict__.setdefault("skipped_dirs", {})
+        if rel_dir not in skipped:
+            skipped[rel_dir] = reason
+            shown = ", ".join(f"{d} ({r})" for d, r in list(skipped.items())[:8])
+            more = f" and {len(skipped) - 8} more" if len(skipped) > 8 else ""
+            note_prefix = "Not scanned (not the project's own code): "
+            self.inventory.notes[:] = [n for n in self.inventory.notes if not n.startswith(note_prefix)]
+            self.inventory.notes.append(f"{note_prefix}{shown}{more}. Use --include-ignored to scan them.")
+        return False
+
     def is_excluded(self, rel_path: str) -> bool:
         parts = rel_path.split("/")
         for pattern in self.settings.excludes:
-            if "/" in pattern or "*" in pattern:
-                if fnmatch.fnmatch(rel_path, pattern) or fnmatch.fnmatch(rel_path, pattern.rstrip("/") + "/*"):
-                    return True
+            if ("/" in pattern or "*" in pattern) and (
+                fnmatch.fnmatch(rel_path, pattern) or fnmatch.fnmatch(rel_path, pattern.rstrip("/") + "/*")
+            ):
+                return True
             if pattern in parts:
                 return True
         return False
@@ -99,6 +160,7 @@ class ScanContext:
             dirnames[:] = sorted(
                 d for d in dirnames
                 if not self.is_excluded(d if rel_dir == "." else f"{rel_dir}/{d}") and not (base / d).is_symlink()
+                and self._keep_dir(base / d, d if rel_dir == "." else f"{rel_dir}/{d}")
             )
             for fname in sorted(filenames):
                 path = base / fname
@@ -188,11 +250,19 @@ _BUILTIN_MODULES = [
     "vulnix.scanners.infrastructure.scanner",
     "vulnix.scanners.server_config.scanner",
     "vulnix.scanners.host.scanner",
+    "vulnix.scanners.exposure.scanner",
 ]
 
 
+LOAD_ERRORS: dict[str, str] = {}  # module path -> why it could not be imported (surfaced in scan results)
+
+
 def load_builtin_scanners() -> list[str]:
-    """Import every built-in scanner module. Returns modules that failed to import."""
+    """Import every built-in scanner module. Returns modules that failed to import.
+
+    A module that fails to import is never silently dropped: the reason is kept in ``LOAD_ERRORS`` and
+    the orchestrator reports any requested scanner that is missing as *failed* with that reason.
+    """
     import importlib
 
     from vulnix.utils.logging import get_logger
@@ -201,12 +271,20 @@ def load_builtin_scanners() -> list[str]:
     for mod in _BUILTIN_MODULES:
         try:
             importlib.import_module(mod)
-        except ModuleNotFoundError as exc:
-            if exc.name == mod or (exc.name and mod.startswith(exc.name)):
-                failed.append(mod)  # module not built yet
-            else:
-                raise
-        except Exception:
-            get_logger("registry").exception("scanner module %s failed to import", mod)
+            LOAD_ERRORS.pop(mod, None)
+        except Exception as exc:  # noqa: BLE001 - any import-time error must be reported, not raised mid-scan
+            get_logger("registry").error("scanner module %s failed to import: %s: %s", mod, type(exc).__name__, exc)
+            LOAD_ERRORS[mod] = f"{type(exc).__name__}: {exc}"
             failed.append(mod)
     return failed
+
+
+def load_error_for(scanner_name: str) -> str | None:
+    """The import error that explains why ``scanner_name`` is not registered, if there is one."""
+    wanted = scanner_name.replace("-", "_")
+    aliases = {"code": "source_code", "infra": "infrastructure"}
+    wanted = aliases.get(wanted, wanted)
+    for mod, reason in LOAD_ERRORS.items():
+        if f".{wanted}." in mod:
+            return reason
+    return None

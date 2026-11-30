@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Managed.Central" Version="4.2.0" />
+    <PackageVersion Include="Unused.Pkg" Version="1.0.0" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,37 @@
+{
+ "files": 5004,
+ "bytes": 5969420,
+ "wall_seconds": 21.17,
+ "cpu_seconds": 21.16,
+ "peak_rss_mb": 101.4,
+ "findings": 2,
+ "dependencies": 3350,
+ "modules": {
+  "discovery": [
+   "ok",
+   0.528
+  ],
+  "dependencies": [
+   "ok",
+   3.069
+  ],
+  "code": [
+   "ok",
+   7.417
+  ],
+  "secrets": [
+   "ok",
+   8.86
+  ],
+  "infra": [
+   "ok",
+   0.495
+  ],
+  "server-config": [
+   "ok",
+   0.416
+  ]
+ },
+ "report_bytes": 1482002,
+ "db_bytes": 544768
+}

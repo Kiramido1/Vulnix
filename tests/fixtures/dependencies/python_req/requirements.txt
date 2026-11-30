@@ -1,0 +1,18 @@
+# production requirements
+--index-url https://pypi.org/simple
+-r base.txt
+Django==4.2.7
+requests[security]>=2.28,<3 ; python_version >= "3.8"
+Flask_Login == 0.6.3
+urllib3==1.26.18 \
+    --hash=sha256:aaa \
+    --hash=sha256:bbb
+numpy
+uvicorn[standard]==0.24.0  # inline comment
+-e git+https://deploy:s3cr3t@github.com/acme/internal-lib.git@v1.2#egg=internal_lib
+git+https://github.com/acme/tooling.git@main#egg=tooling
+https://files.example.com/pkgs/legacy-1.0.2.tar.gz
+./vendor/localpkg
+pillow @ https://example.com/wheels/Pillow-10.1.0-py3-none-any.whl
+celery~=5.3
+pytz==2023.*

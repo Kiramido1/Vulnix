@@ -1,0 +1,38 @@
+services:
+  web:
+    image: nginx:1.27.2@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "443:8443"
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      SESSION_TOKEN_TTL: 3600
+    volumes:
+      - ./conf:/etc/nginx/conf.d:ro
+      - webcache:/var/cache/nginx
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+  db:
+    image: postgres:16.4
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    environment:
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?required}
+      - POSTGRES_USER
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+volumes:
+  webcache: {}
+  dbdata: {}

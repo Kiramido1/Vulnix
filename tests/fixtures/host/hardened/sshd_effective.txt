@@ -1,0 +1,17 @@
+port 22
+x11forwarding no
+maxauthtries 3
+clientaliveinterval 300
+clientalivecountmax 2
+permitrootlogin without-password
+ignorerhosts yes
+hostbasedauthentication no
+pubkeyauthentication yes
+passwordauthentication no
+permitemptypasswords no
+permituserenvironment no
+allowtcpforwarding no
+allowagentforwarding no
+ciphers chacha20-poly1305@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr,aes128-gcm@openssh.com,aes256-gcm@openssh.com
+macs umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1
+kexalgorithms sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,diffie-hellman-group16-sha512,diffie-hellman-group14-sha256

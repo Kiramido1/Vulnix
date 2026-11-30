@@ -1,0 +1,5 @@
+-P INPUT DROP
+-P FORWARD DROP
+-P OUTPUT ACCEPT
+-N ufw-before-input
+-A INPUT -j ufw-before-input

@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Linux, Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python ${{ matrix.python }}
+      - run: uv run ruff check .
+      - run: uv run pytest
+
+  windows:
+    name: Windows (PowerShell)
+    runs-on: windows-latest
+    env:
+      VULNIX_HOME: ${{ runner.temp }}\vulnix-home
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.13
+      - name: Scan the sample project and write every report format
+        shell: pwsh
+        run: |
+          uv run vulnix --version
+          uv run vulnix doctor
+          uv run vulnix scan all tests/fixtures/vulnerable_app --no-network --fail-on never
+          uv run vulnix scan all tests/fixtures/vulnerable_app --no-network --fail-on HIGH -q
+          if ($LASTEXITCODE -ne 1) { throw "expected exit code 1 for findings at or above HIGH, got $LASTEXITCODE" }
+          foreach ($format in "html", "json", "markdown", "sarif") {
+            uv run vulnix report --format $format -o "$env:RUNNER_TEMP\report.$format"
+            if ($LASTEXITCODE -ne 0) { throw "report --format $format failed" }
+            if ((Get-Item "$env:RUNNER_TEMP\report.$format").Length -lt 500) { throw "report.$format is empty" }
+          }
+          uv run vulnix scan all tests/fixtures/vulnerable_app --no-network --fail-on never > "$env:RUNNER_TEMP\piped.txt"
+          if ($LASTEXITCODE -ne 0) { throw "scan with redirected output failed" }
+      - name: Test suite
+        # The suite was written on Linux; a few tests rely on POSIX permissions and symbolic links.
+        # Informational until those are marked, so it never hides the result of the smoke test above.
+        continue-on-error: true
+        env:
+          PYTHONUTF8: "1"
+        run: uv run pytest

@@ -1,0 +1,20 @@
+<?php
+$id = $_GET['id'];
+$r = mysqli_query($conn, "SELECT * FROM users WHERE id = " . $id); // EXPECT[SQLI]
+$stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?"); // SAFE[SQLI]
+$stmt->execute([$id]);
+system("ping " . $_GET['host']); // EXPECT[CMDI]
+system("uptime"); // SAFE[CMDI]
+include($_GET['page'] . ".php"); // EXPECT[PATH-TRAVERSAL]
+include("header.php"); // SAFE[PATH-TRAVERSAL]
+$obj = unserialize($_COOKIE['data']); // EXPECT[DESERIALIZATION]
+eval($_POST['code']); // EXPECT[EVAL]
+echo $_GET['name']; // EXPECT[XSS]
+echo htmlspecialchars($_GET['name']); // SAFE[XSS]
+$hash = md5($password); // EXPECT[AUTH-WEAK]
+$hash2 = password_hash($password, PASSWORD_DEFAULT); // SAFE[AUTH-WEAK]
+curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false); // EXPECT[TLS-VERIFY]
+curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true); // SAFE[TLS-VERIFY]
+header("Location: " . $_GET['url']); // EXPECT[OPEN-REDIRECT]
+$db_password = "corpus-php-pass-77aa88bb"; // EXPECT[HARDCODED-CREDENTIAL]
+$db_password2 = getenv("DB_PASSWORD"); // SAFE[HARDCODED-CREDENTIAL]

@@ -17,6 +17,7 @@ src/vulnix/
   scanners/       one package per engine (see table)
   intelligence/   records, store, http (cached client), collectors/, versions/, correlation/, sync
   database/       SQLAlchemy models, migrations, scan repository
+  attack/         attack-type and impact classification (CWE -> OWASP / CAPEC / ATT&CK, scenario, CIA)
   risk/           transparent prioritisation score
   reporting/      json / html / markdown / sarif renderers
   utils/          redaction, logging + audit trail
@@ -31,7 +32,8 @@ CLI ──> Settings (defaults < YAML < profile < flags)
                stage 0  discovery            → Inventory.technologies
                stage 1  independent scanners → Finding[]  (+ Inventory.dependencies)
                stage 2  scanners needing inventory (dependency correlation, runtime correlation)
-               finalize: drop disabled rules → dedupe by fingerprint → risk score
+               finalize: drop disabled rules → dedupe by fingerprint → merge duplicate secret reports
+                         → attack classification + provenance → risk score
                          → severity floor → order → assign SEC-nnnnn
           └> ScanRepository.save()  (projects, assets, scan_runs, technologies, dependencies,
                                      dependency_relationships, findings, evidence)
@@ -102,7 +104,7 @@ the command line plus `--allow-host`), private/loopback/link-local blocking unle
 `--allow-private`, **DNS pinning** (resolve once, validate every address, connect to the
 validated IP with Host/SNI set to the name), GET/HEAD/OPTIONS only unless `--allow-active`,
 manual bounded redirects re-validated per hop, response size cap, per-host rate limit, timeouts,
-no ambient proxy use, and an audit-log line per request. See THREAT_MODEL.md.
+no ambient proxy use, and an audit-log line per request. See SECURITY_MODEL.md.
 
 Intelligence collectors use a separate client (`vulnix.intelligence.http`) restricted to the
 fixed set of intelligence hosts.
@@ -110,14 +112,14 @@ fixed set of intelligence hosts.
 ## Intelligence
 
 ```
-collectors/{nvd,osv,ghsa,kev,epss,exploitdb}.py   fetch + parse → records.*Record
+collectors/{nvd,osv,ghsa,kev,epss,exploitdb,cveorg}.py   fetch + parse → records.*Record
 store.IntelStore                                   upsert / query, sync history, HTTP cache
 sync.SyncManager                                   update(sources), enrich_cves(), fetch_keyword()
 versions/                                          per-ecosystem version ordering + range evaluation
 correlation/engine.Correlator                      Dependency / product+version → Finding[]
 ```
 
-Strategy (see API_INTELLIGENCE_SOURCES.md): KEV and Exploit-DB are small bulk files fetched with
+Strategy (see INTELLIGENCE_INTEGRATIONS.md): KEV and Exploit-DB are small bulk files fetched with
 conditional requests; OSV is queried per package in batches during scans and cached; NVD and EPSS
 are fetched for the CVEs actually referenced, plus NVD incremental `lastModified` windows for CVEs
 already cached. Nothing is downloaded wholesale that is not needed.

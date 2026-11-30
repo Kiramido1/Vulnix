@@ -12,9 +12,10 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
+from vulnix.attack.classifier import enrich
 from vulnix.core.errors import VulnixError
 from vulnix.core.net import is_public_ip
-from vulnix.core.scanner import ScanContext, Scanner, all_scanners
+from vulnix.core.scanner import ScanContext, Scanner, all_scanners, load_error_for
 from vulnix.database.session import utcnow
 from vulnix.models import Dependency, Finding, Severity, Technology
 from vulnix.risk.scoring import score_finding
@@ -57,6 +58,7 @@ class ScanReport(BaseModel):
             "by_severity": counts,
             "by_category": _count(f.category.value for f in self.findings),
             "by_status": _count(f.status.value for f in self.findings),
+            "by_class": _count(f.attack.finding_class.value for f in self.findings if f.attack),
             "known_exploited": sum(1 for f in self.findings if f.intel and f.intel.known_exploited),
             "public_exploit": sum(1 for f in self.findings if f.intel and f.intel.public_exploits),
             "modules_ok": sum(1 for m in self.modules if m.status == "ok"),
@@ -110,38 +112,30 @@ async def _run_one(scanner: Scanner, ctx: ScanContext, timeout: float) -> tuple[
     return res, findings
 
 
-async def run_scan(
-    ctx: ScanContext,
-    scanner_names: list[str],
-    *,
-    command: str,
-    target: str,
-    progress: ProgressFn | None = None,
-    module_timeout: float = 600.0,
-) -> ScanReport:
-    """Run the named scanners against ``ctx`` and return a normalized report."""
+async def run_modules(
+    ctx: ScanContext, scanner_names: list[str], *, progress: ProgressFn | None = None, module_timeout: float = 600.0
+) -> tuple[list[ModuleResult], list[Finding]]:
+    """Run the named scanners in isolation and return their per-module results and raw findings.
+
+    Nothing is deduplicated, scored or numbered here: callers that combine several runs (the AI
+    workflow runs one per project component) finalize once at the end.
+    """
     registry = all_scanners()
-    report = ScanReport(
-        command=command, target=target, profile=ctx.settings.profile, started_at=utcnow(),
-        settings={
-            "profile": ctx.settings.profile, "concurrency": ctx.settings.concurrency,
-            "no_network": ctx.settings.no_network, "min_severity": ctx.settings.min_severity,
-            "excludes": ctx.settings.excludes, "allow_private": ctx.settings.scope.allow_private,
-            "allow_active": ctx.settings.scope.allow_active, "allowed_hosts": ctx.settings.scope.allowed_hosts,
-            "modules_requested": scanner_names,
-        },
-    )
-    audit("scan_start", command=command, target=target, modules=scanner_names)
+    modules: list[ModuleResult] = []
     scanners: list[Scanner] = []
     for name in scanner_names:
         cls = registry.get(name)
         if cls is None:
-            report.modules.append(ModuleResult(name=name, status="skipped", reason="module not available in this build"))
+            crash = load_error_for(name)
+            if crash:  # the engine exists but could not be loaded: that is a failure, never a silent skip
+                modules.append(ModuleResult(name=name, status="failed", reason=f"module failed to load ({crash})"))
+            else:
+                modules.append(ModuleResult(name=name, status="skipped", reason="module not available in this build"))
             continue
         scanner = cls()
         if not scanner.applicable(ctx):
             res = ModuleResult(name=name, title=scanner.title, status="skipped", reason=f"no {scanner.kind.value} target provided")
-            report.modules.append(res)
+            modules.append(res)
             if progress:
                 progress("done", name, res)
             continue
@@ -161,9 +155,33 @@ async def run_scan(
             return out
 
         for res, findings in await asyncio.gather(*(_go(s) for s in batch)):
-            report.modules.append(res)
+            modules.append(res)
             collected.extend(findings)
+    return modules, collected
 
+
+async def run_scan(
+    ctx: ScanContext,
+    scanner_names: list[str],
+    *,
+    command: str,
+    target: str,
+    progress: ProgressFn | None = None,
+    module_timeout: float = 600.0,
+) -> ScanReport:
+    """Run the named scanners against ``ctx`` and return a normalized report."""
+    report = ScanReport(
+        command=command, target=target, profile=ctx.settings.profile, started_at=utcnow(),
+        settings={
+            "profile": ctx.settings.profile, "concurrency": ctx.settings.concurrency,
+            "no_network": ctx.settings.no_network, "min_severity": ctx.settings.min_severity,
+            "excludes": ctx.settings.excludes, "allow_private": ctx.settings.scope.allow_private,
+            "allow_active": ctx.settings.scope.allow_active, "allowed_hosts": ctx.settings.scope.allowed_hosts,
+            "modules_requested": scanner_names,
+        },
+    )
+    audit("scan_start", command=command, target=target, modules=scanner_names)
+    report.modules, collected = await run_modules(ctx, scanner_names, progress=progress, module_timeout=module_timeout)
     report.findings = finalize_findings(collected, ctx)
     report.technologies = ctx.inventory.technologies
     report.dependencies = ctx.inventory.dependencies
@@ -176,6 +194,41 @@ async def run_scan(
         report.status = "partial"
     audit("scan_end", command=command, target=target, status=report.status, findings=len(report.findings))
     return report
+
+
+def _secret_rank(rule_id: str) -> int | None:
+    """Which engine's report of a hardcoded secret to keep (lower wins); None = not a secret-style rule."""
+    if rule_id.startswith("SECRET-GENERIC-") or rule_id == "SECRET-HIGH-ENTROPY":
+        return 3
+    if rule_id.startswith("SECRET-") and rule_id != "SECRET-ENV-FILE-TRACKED":
+        return 0  # provider-specific format: the most precise description
+    if rule_id.startswith("INFRA-") and ("SECRET" in rule_id):
+        return 1
+    if rule_id.endswith("HARDCODED-CREDENTIAL"):
+        return 2
+    return None
+
+
+def _merge_duplicate_secret_reports(unique: dict[str, Finding]) -> None:
+    """One hardcoded secret on one line is one finding, even when several engines recognise it."""
+    by_location: dict[tuple[str, int], list[str]] = {}
+    for key, f in unique.items():
+        rank = _secret_rank(f.rule_id)
+        if rank is None or not f.evidence or not f.evidence[0].file or not f.evidence[0].line:
+            continue
+        if "git-history" in f.tags:
+            continue
+        by_location.setdefault((f.evidence[0].file, f.evidence[0].line), []).append(key)
+    for keys in by_location.values():
+        if len(keys) < 2:
+            continue
+        keys.sort(key=lambda k: (_secret_rank(unique[k].rule_id), -unique[k].severity.rank))
+        kept = unique[keys[0]]
+        for other_key in keys[1:]:
+            other = unique.pop(other_key)
+            if other.severity.rank > kept.severity.rank:
+                kept.severity = other.severity
+            kept.tags = list(dict.fromkeys([*kept.tags, f"also-detected-by:{other.rule_id}"]))
 
 
 def finalize_findings(findings: list[Finding], ctx: ScanContext) -> list[Finding]:
@@ -193,8 +246,10 @@ def finalize_findings(findings: list[Finding], ctx: ScanContext) -> list[Finding
             kept.references = list(dict.fromkeys(kept.references + f.references))
             continue
         unique[key] = f
+    _merge_duplicate_secret_reports(unique)
     internet = _internet_facing(ctx)
     for f in unique.values():
+        enrich(f)  # attack / impact classification and source provenance
         f.risk = score_finding(f, internet_facing=internet, business_criticality=ctx.settings.business_criticality)
     floor = Severity(ctx.settings.min_severity.upper()).rank
     kept_list = [f for f in unique.values() if f.severity.rank >= floor]

@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -19,8 +31,8 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(255))
     identifier: Mapped[str] = mapped_column(String(1024), unique=True)  # absolute path or URL origin
     created_at: Mapped[datetime] = mapped_column(DateTime)
-    assets: Mapped[list["Asset"]] = relationship(back_populates="project", cascade="all, delete-orphan")
-    runs: Mapped[list["ScanRun"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    assets: Mapped[list[Asset]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    runs: Mapped[list[ScanRun]] = relationship(back_populates="project", cascade="all, delete-orphan")
 
 
 class Asset(Base):
@@ -55,9 +67,9 @@ class ScanRun(Base):
     summary: Mapped[dict] = mapped_column(JSON, default=dict)
     notes: Mapped[list] = mapped_column(JSON, default=list)
     project: Mapped[Project] = relationship(back_populates="runs")
-    findings: Mapped[list["FindingRow"]] = relationship(back_populates="run", cascade="all, delete-orphan")
-    technologies: Mapped[list["TechnologyRow"]] = relationship(cascade="all, delete-orphan")
-    dependencies: Mapped[list["DependencyRow"]] = relationship(cascade="all, delete-orphan")
+    findings: Mapped[list[FindingRow]] = relationship(back_populates="run", cascade="all, delete-orphan")
+    technologies: Mapped[list[TechnologyRow]] = relationship(cascade="all, delete-orphan")
+    dependencies: Mapped[list[DependencyRow]] = relationship(cascade="all, delete-orphan")
 
 
 class TechnologyRow(Base):
@@ -115,7 +127,7 @@ class FindingRow(Base):
     risk_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     data: Mapped[dict] = mapped_column(JSON)  # normalized Finding without evidence
     run: Mapped[ScanRun] = relationship(back_populates="findings")
-    evidence: Mapped[list["EvidenceRow"]] = relationship(
+    evidence: Mapped[list[EvidenceRow]] = relationship(
         back_populates="finding", cascade="all, delete-orphan", order_by="EvidenceRow.id"
     )
 
@@ -167,7 +179,19 @@ class Cve(Base):
     kev_product: Mapped[str | None] = mapped_column(String(255), nullable=True)
     kev_required_action: Mapped[str | None] = mapped_column(Text, nullable=True)
     kev_ransomware: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    cpe_matches: Mapped[list["CveCpeMatch"]] = relationship(cascade="all, delete-orphan")
+    cpe_matches: Mapped[list[CveCpeMatch]] = relationship(cascade="all, delete-orphan")
+
+
+class CveOrgRow(Base):
+    """Official CVE Record from CVE.org, kept separate from NVD data (see IntelStore.reconcile)."""
+
+    __tablename__ = "cve_org_records"
+    cve_id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    state: Mapped[str] = mapped_column(String(16), index=True)
+    date_updated: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    cna: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    data: Mapped[dict] = mapped_column(JSON)  # full CveOrgRecord
+    fetched_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class CveCpeMatch(Base):
@@ -207,7 +231,7 @@ class Advisory(Base):
     cwes: Mapped[list] = mapped_column(JSON, default=list)
     references: Mapped[list] = mapped_column(JSON, default=list)
     fetched_at: Mapped[datetime] = mapped_column(DateTime)
-    affected: Mapped[list["AdvisoryAffected"]] = relationship(back_populates="advisory", cascade="all, delete-orphan")
+    affected: Mapped[list[AdvisoryAffected]] = relationship(back_populates="advisory", cascade="all, delete-orphan")
 
 
 class AdvisoryAffected(Base):
@@ -242,7 +266,7 @@ class Exploit(Base):
     tags: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     application_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    cves: Mapped[list["ExploitCve"]] = relationship(cascade="all, delete-orphan")
+    cves: Mapped[list[ExploitCve]] = relationship(cascade="all, delete-orphan")
 
 
 class ExploitCve(Base):
@@ -264,6 +288,7 @@ class IntelligenceSource(Base):
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
     record_count: Mapped[int] = mapped_column(Integer, default=0)
     cursor: Mapped[dict] = mapped_column(JSON, default=dict)  # incremental-sync state
+    rate_limit: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # last rate-limit headers seen
 
 
 class SynchronizationHistory(Base):
@@ -276,6 +301,9 @@ class SynchronizationHistory(Base):
     added: Mapped[int] = mapped_column(Integer, default=0)
     updated: Mapped[int] = mapped_column(Integer, default=0)
     requests: Mapped[int] = mapped_column(Integer, default=0)
+    retrieved: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)
+    invalid: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
 
@@ -303,3 +331,30 @@ class PackageLookup(Base):
     version: Mapped[str] = mapped_column(String(128))
     checked_at: Mapped[datetime] = mapped_column(DateTime)
     advisory_ids: Mapped[list] = mapped_column(JSON, default=list)
+
+
+# --------------------------------------------------------------------------- AI workflow state
+class AIWorkflowRow(Base):
+    __tablename__ = "ai_workflows"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    root: Mapped[str] = mapped_column(String(1024), index=True)
+    request: Mapped[str | None] = mapped_column(Text, nullable=True)
+    state: Mapped[str] = mapped_column(String(24))
+    ai_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    scan_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+    events: Mapped[list[AIEventRow]] = relationship(cascade="all, delete-orphan", order_by="AIEventRow.id")
+
+
+class AIEventRow(Base):
+    """Audit trail: one row per AI request, decision, rejection, approval or executed operation."""
+
+    __tablename__ = "ai_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workflow_id: Mapped[int] = mapped_column(ForeignKey("ai_workflows.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
+    kind: Mapped[str] = mapped_column(String(32))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
