@@ -97,7 +97,7 @@ fetches a suitable Python if you do not have one.
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-git clone <repository-url> Vulnix
+git clone https://github.com/Kiramido1/Vulnix.git
 uv tool install ./Vulnix
 ```
 
@@ -105,7 +105,7 @@ uv tool install ./Vulnix
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-git clone <repository-url> Vulnix
+git clone https://github.com/Kiramido1/Vulnix.git
 uv tool install .\Vulnix
 ```
 

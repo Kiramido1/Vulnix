@@ -3,7 +3,7 @@
 ## Set up
 
 ```bash
-git clone <repository-url> && cd Vulnix
+git clone https://github.com/Kiramido1/Vulnix.git && cd Vulnix
 uv sync                      # creates .venv with the runtime and development dependencies
 uv run vulnix doctor
 ```
