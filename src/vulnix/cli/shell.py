@@ -25,7 +25,7 @@ from vulnix.cli import main as cli
 from vulnix.core.config import default_data_dir
 
 EXIT_WORDS = {"exit", "quit", "q", ":q", "bye"}
-TOP_LEVEL = ["scan", "analyze", "ask", "status", "report", "mode", "key", "intel", "init", "doctor"]
+TOP_LEVEL = ["scan", "analyze", "ask", "status", "report", "mode", "key", "intel", "init", "doctor", "update"]
 SCAN_SUB = ["all", "source", "frontend", "backend", "dependencies", "code", "secrets", "infra", "live", "headers", "cookies",
             "cors", "tls", "webserver", "server"]
 SUBCOMMANDS = {"scan": SCAN_SUB, "intel": ["update", "status", "search", "cve", "exploits"], "key": ["set", "status", "remove"],

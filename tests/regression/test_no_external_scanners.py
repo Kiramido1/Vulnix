@@ -17,8 +17,9 @@ PROHIBITED = [
     "detect_secrets", "sslyze", "testssl", "nmap", "wapiti", "sqlmap", "osv-scanner", "checkov", "tfsec",
     "hadolint", "kube-bench", "kubesec", "retire", "dependency-check",
 ]
-# Only these modules may spawn processes, and only for the stated transport/read-only purpose.
-SUBPROCESS_ALLOWED = {"scanners/host/runner.py"}
+# Only these modules may spawn processes, and only for the stated purpose: the read-only SSH transport of
+# the host audit, and `vulnix update`, which runs git and the installer that owns the environment.
+SUBPROCESS_ALLOWED = {"scanners/host/runner.py", "cli/update.py"}
 
 
 def _python_files() -> list[Path]:
