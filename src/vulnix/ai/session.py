@@ -398,6 +398,7 @@ class Workflow:
         """One normalized finding list over every successful step (dedupe, classify, score, number)."""
         raw = [f.model_copy(deep=True) for r in results.values() for f in r.findings]
         findings = finalize_findings(raw, ScanContext(settings=self.settings, root=root))
+        ScanRepository(self.db).assign_ids(findings, str(root))  # same ids as earlier scans of this project
         for f in findings:
             for tag in tags.get(f.fingerprint, []):
                 if tag not in f.tags:

@@ -6,7 +6,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.orm import selectinload
 
 from vulnix.core.config import PROFILES
-from vulnix.core.orchestrator import ModuleResult, ScanReport
+from vulnix.core.orchestrator import ModuleResult, ScanReport, risk_order
 from vulnix.database import models as m
 from vulnix.database.session import Database, utcnow
 from vulnix.models import Dependency, Evidence, Finding, Technology
@@ -22,6 +22,37 @@ class ScanRepository:
             missing = [{"name": n, "settings": v, "builtin": True} for n, v in PROFILES.items() if n not in have]
             if missing:
                 s.execute(insert(m.ScanProfile).prefix_with("OR IGNORE"), missing)
+
+    def assign_ids(self, findings: list[Finding], project_identifier: str) -> None:
+        """Number findings so that an id means the same finding in every scan of a project.
+
+        A finding seen in an earlier scan of the project (same fingerprint) keeps the id it had then,
+        also when it was absent from scans in between. Findings that are new to the project are
+        numbered after the highest id the project has used, in the order given. Ids of findings that
+        were fixed are never handed to a different finding.
+        """
+        with self.db.session() as s:
+            rows = s.execute(
+                select(m.FindingRow.fingerprint, m.FindingRow.finding_id, m.FindingRow.scan_run_id)
+                .join(m.ScanRun, m.FindingRow.scan_run_id == m.ScanRun.id)
+                .join(m.Project, m.ScanRun.project_id == m.Project.id)
+                .where(m.Project.identifier == project_identifier)
+                .order_by(m.FindingRow.scan_run_id)
+            ).all()
+        known: dict[str, str] = {}
+        taken: set[str] = set()
+        for fingerprint, finding_id, _run in rows:
+            # Scans stored before ids were stable may reuse one id for different findings: first use wins.
+            if fingerprint not in known and finding_id not in taken:
+                known[fingerprint] = finding_id
+            taken.add(finding_id)
+        highest = max((int(i.rsplit("-", 1)[-1]) for i in taken if i.rsplit("-", 1)[-1].isdigit()), default=0)
+        for f in findings:
+            if f.fingerprint in known:
+                f.finding_id = known[f.fingerprint]
+            else:
+                highest += 1
+                f.finding_id = f"SEC-{highest:05d}"
 
     def save(self, report: ScanReport, *, project_identifier: str, project_name: str, asset_type: str) -> int:
         """Store a finished scan atomically; returns the scan run id."""
@@ -109,7 +140,7 @@ class ScanRepository:
             if run is None:
                 return None
             findings = []
-            for row in sorted(run.findings, key=lambda r: r.finding_id):
+            for row in run.findings:
                 f = Finding.model_validate(row.data)
                 f.evidence = [
                     Evidence(type=e.type, description=e.description, file=e.file, line=e.line, end_line=e.end_line,
@@ -117,6 +148,7 @@ class ScanRepository:
                     for e in row.evidence
                 ]
                 findings.append(f)
+            findings.sort(key=risk_order)  # ids are stable per finding, so they no longer encode the rank
             return ScanReport(
                 run_id=run.id, command=run.command, target=run.target, profile=run.profile, status=run.status,
                 started_at=run.started_at, finished_at=run.finished_at, settings=run.settings or {},

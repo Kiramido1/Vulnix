@@ -39,7 +39,11 @@ from vulnix.utils.logging import get_logger
 
 log = get_logger("correlation")
 
-NVD_BUDGET_WITHOUT_KEY = 5  # NVD allows 5 requests / 30 s anonymously; keep scans responsive
+# Without a key NVD allows 5 requests / 30 s, far too few to cover a project in one scan. Fetching "a few
+# per scan" made the score of an unchanged finding move from one scan to the next as records trickled in,
+# so a scan without a key fetches none: its CVSS comes from CVE.org (CNA / ADP) and the advisories, which
+# are complete after a single scan. NVD records already in the cache (`vulnix intel update`) are still used.
+NVD_BUDGET_WITHOUT_KEY = 0
 NVD_BUDGET_WITH_KEY = 100
 
 
@@ -123,16 +127,18 @@ class Correlator:
         cached = self.store.get_cves(missing)
         ordered = sorted(missing, key=lambda c: (not (cached.get(c) and cached[c].kev), c), reverse=False)
         try:
-            result = await self._sync_manager().enrich_cves(ordered, nvd_budget=budget)
+            # CVE.org has no anonymous rate limit worth budgeting for, so every record is fetched in this
+            # scan: a cap here made the CVSS source (and so the score) of the same finding differ between
+            # two scans of an unchanged project. Only NVD stays budgeted.
+            result = await self._sync_manager().enrich_cves(ordered, nvd_budget=budget, cveorg_budget=None)
             if result.status in ("failed", "partial") and result.error:
                 self.stats.notes.append(f"CVE enrichment {result.status}: {result.error}")
         except VulnixError as exc:
             self.stats.notes.append(f"CVE enrichment failed ({exc}); CVSS/EPSS shown only where cached.")
-        if len(missing) > budget:
+        if has_key and len(missing) > budget:
             self.stats.notes.append(
-                f"NVD details fetched for {budget} of {len(missing)} uncached CVEs (rate limit"
-                + ("" if has_key else "; set NVD_API_KEY for a higher limit")
-                + "). CVSS for the rest comes from the advisory; run `vulnix intel update --source nvd` to complete."
+                f"NVD details fetched for {budget} of {len(missing)} uncached CVEs (rate limit). CVSS for the rest "
+                "comes from CVE.org or the advisory; run `vulnix intel update --source nvd` to complete."
             )
 
     # ------------------------------------------------------------------ dependencies

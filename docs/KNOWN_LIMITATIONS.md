@@ -31,9 +31,10 @@ Stated plainly so that a clean Vulnix report is never mistaken for proof of secu
 
 ## Intelligence
 
-* Without `NVD_API_KEY`, NVD allows 5 requests per 30 s. A scan therefore fetches NVD details for at most 5
-  uncached CVEs and says so; CVSS for the rest comes from the advisory or CVE.org. `vulnix intel update --source
-  nvd` completes the cache over time.
+* Without `NVD_API_KEY`, NVD allows 5 requests per 30 s, too few to cover a project during a scan. A scan
+  without a key therefore does not query NVD: CVSS comes from CVE.org (the CNA's or an ADP's score) or from
+  the advisory, so two scans of an unchanged project report the same scores. NVD records already in the cache
+  (`vulnix intel update --source nvd`) are used. With a key a scan fetches up to 100 uncached NVD records.
 * Without `GITHUB_TOKEN`, GitHub advisories allow 60 requests per hour; the collector fetches at most five pages
   per run and reports `partial` when the limit is reached.
 * No full mirror of NVD, OSV or CVE.org is kept. Offline scans are only as complete as the packages and CVEs that
