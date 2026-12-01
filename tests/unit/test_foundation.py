@@ -381,6 +381,44 @@ async def test_orchestrator_isolates_failures_dedups_and_orders(settings, tmp_pa
         assert conn.exec_driver_sql("select count(*) from evidence").scalar_one() == 4
 
 
+def test_finding_ids_are_stable_across_scans_of_a_project(settings, tmp_path, db):
+    from vulnix.core.orchestrator import ScanReport
+    from vulnix.database.session import utcnow
+
+    repo, ctx = ScanRepository(db), ScanContext(settings=settings, root=tmp_path)
+
+    def scan(project: str, *findings: Finding) -> dict[str, str]:
+        report = ScanReport(command="all", target=project, profile="standard", started_at=utcnow(),
+                            findings=finalize_findings(list(findings), ctx))
+        repo.assign_ids(report.findings, project)
+        run_id = repo.save(report, project_identifier=project, project_name="p", asset_type="directory")
+        loaded = repo.load(run_id)
+        assert [f.finding_id for f in loaded.findings] == [f.finding_id for f in report.findings]  # rank order survives
+        return {f.rule_id: f.finding_id for f in report.findings}
+
+    def crit():
+        return _f(rule_id="CRIT", severity=Severity.CRITICAL)
+
+    def high():
+        return _f(rule_id="HIGH")
+
+    def low():
+        return _f(rule_id="LOW", severity=Severity.LOW)
+
+    first = scan("proj", crit(), high(), low())
+    assert first == {"CRIT": "SEC-00001", "HIGH": "SEC-00002", "LOW": "SEC-00003"}
+    assert scan("proj", crit(), high(), low()) == first  # unchanged project: unchanged ids
+    # the top finding is fixed: the others keep their ids instead of moving up
+    assert scan("proj", high(), low()) == {"HIGH": "SEC-00002", "LOW": "SEC-00003"}
+    # a new finding that outranks everything gets a fresh id, never the id of the fixed one
+    assert scan("proj", _f(rule_id="NEW", severity=Severity.CRITICAL), high(), low()) == {
+        "NEW": "SEC-00004", "HIGH": "SEC-00002", "LOW": "SEC-00003"}
+    # the fixed finding comes back: it is recognised
+    assert scan("proj", crit(), low())["CRIT"] == "SEC-00001"
+    # another project has its own numbering
+    assert scan("other", low()) == {"LOW": "SEC-00001"}
+
+
 async def test_orchestrator_all_failed_is_failed(settings, tmp_path, test_scanners):
     report = await run_scan(ScanContext(settings=settings, root=tmp_path), ["t-boom"], command="x", target="t")
     assert report.status == "failed" and finalize_findings([], ScanContext(settings=settings)) == []

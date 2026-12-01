@@ -186,7 +186,19 @@ class _Analyzer:
             sc.bind(s.target, s.iter, s.lineno)
             self._stmts(s.body, sc)
             self._stmts(s.orelse, sc)
-        elif isinstance(s, ast.While | ast.If):
+        elif isinstance(s, ast.If):
+            self._expr(s.test, sc)
+            inside, after = sc.guard(s.test, s.body, s.orelse)
+            scoped = inside is not None and inside not in sc.path_checked
+            if scoped:
+                sc.path_checked.add(inside)
+            self._stmts(s.body, sc)
+            if scoped:
+                sc.path_checked.discard(inside)
+            self._stmts(s.orelse, sc)
+            if after is not None and after in sc.normalized:
+                sc.path_checked.add(after)
+        elif isinstance(s, ast.While):
             self._expr(s.test, sc)
             self._stmts(s.body, sc)
             self._stmts(s.orelse, sc)
@@ -237,6 +249,8 @@ class _Analyzer:
         sc.tainted = dict(parent.tainted)
         sc.dynamic = set(parent.dynamic)
         sc.html = set(parent.html)
+        sc.normalized = set(parent.normalized)
+        sc.path_checked = set(parent.path_checked)
         return sc
 
     def _function(self, fn: FunctionNode, parent: Scope) -> None:
@@ -570,7 +584,7 @@ class _Analyzer:
                 call.args[:1]
             )
             named = [k.value for k in call.keywords if k.arg in ("file", "path", "path_or_file", "src", "dst")]
-            taint = sc.taint_of(ast.Tuple(elts=[*cands, *named]))
+            taint = sc.path_taint_of([*cands, *named])
             if taint is not None:
                 self._sink("PATH-TRAVERSAL", call, taint, tainted_confidence=_MED,
                            tainted_detail="Request data is used as a filesystem path.")

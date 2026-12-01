@@ -40,6 +40,12 @@ _BOOL_METHODS = {
     "find", "save", "close", "__len__", "isidentifier", "is_valid",
 }
 _NUMERIC = {"int", "float", "bool", "len", "abs", "round"}
+# Calls whose result is a canonical path: ".." segments (and, for realpath/resolve, symlinks) are gone,
+# so a later prefix / containment test on the result is meaningful.
+_PATH_NORMALIZERS = {"os.path.realpath", "os.path.abspath", "os.path.normpath", "posixpath.realpath",
+                     "posixpath.abspath", "posixpath.normpath"}
+_PATH_NORMALIZER_METHODS = {"resolve"}
+_EXITS = {"abort", "flask.abort", "sys.exit", "exit", "quit", "os._exit"}
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,71 @@ class Scope:
         self.consts: set[str] = set(module_consts)
         self.dynamic: set[str] = set()
         self.html: set[str] = set()
+        self.normalized: set[str] = set()  # variables holding a canonicalised path
+        self.path_checked: set[str] = set()  # normalised paths proven to lie under a base directory
+
+    # -- path containment ------------------------------------------------------------------------
+    def _is_normalizer(self, value: ast.AST | None) -> bool:
+        if not isinstance(value, ast.Call):
+            return False
+        if (qualname(value.func, self.aliases) or "") in _PATH_NORMALIZERS:
+            return True
+        return isinstance(value.func, ast.Attribute) and value.func.attr in _PATH_NORMALIZER_METHODS and not value.args
+
+    def _contained(self, test: ast.AST) -> str | None:
+        """Variable that ``test`` proves to be inside a base directory, if ``test`` is such a check.
+
+        Recognised only for a variable that already holds a normalised path; a prefix test on a raw
+        path is defeated by ``..`` and does not count.
+        """
+        var: ast.AST | None = None
+        if isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute):
+            if test.func.attr in ("startswith", "is_relative_to") and test.args:
+                var = test.func.value
+        elif isinstance(test, ast.Compare) and len(test.ops) == 1:
+            left, op, right = test.left, test.ops[0], test.comparators[0]
+            if isinstance(op, ast.Eq):  # os.path.commonpath([base, p]) == base
+                for side in (left, right):
+                    if (isinstance(side, ast.Call) and (qualname(side.func, self.aliases) or "").endswith(".commonpath")
+                            and side.args and isinstance(side.args[0], ast.List | ast.Tuple)):
+                        var = next((e for e in side.args[0].elts if raw_key(e) in self.normalized), None)
+            elif isinstance(op, ast.In) and isinstance(right, ast.Attribute) and right.attr == "parents":
+                var = right.value  # base in p.parents
+        key = raw_key(var) if var is not None else None
+        return key if key and key in self.normalized else None
+
+    def _not_contained(self, test: ast.AST) -> str | None:
+        """Variable that ``test`` proves to be *outside* the base directory (the negated check)."""
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            return self._contained(test.operand)
+        if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.NotEq | ast.NotIn):
+            flipped = ast.Eq() if isinstance(test.ops[0], ast.NotEq) else ast.In()
+            return self._contained(ast.Compare(left=test.left, ops=[flipped], comparators=test.comparators))
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):  # any failing clause rejects
+            return next((k for k in map(self._not_contained, test.values) if k), None)
+        return None
+
+    def guard(self, test: ast.AST, body: list[ast.stmt], orelse: list[ast.stmt]) -> tuple[str | None, str | None]:
+        """Classify an ``if``: (variable contained inside the body, variable contained after the statement).
+
+        ``if p.startswith(base): ...`` protects its body. ``if not p.startswith(base): abort()``
+        protects everything after it, provided the body always leaves the function.
+        """
+        inside = self._contained(test)
+        if inside is None and isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+            inside = next((k for k in map(self._contained, test.values) if k), None)
+        after = self._not_contained(test) if not orelse and body and self._leaves(body[-1]) else None
+        return inside, after
+
+    def _leaves(self, stmt: ast.stmt) -> bool:
+        if isinstance(stmt, ast.Raise | ast.Return | ast.Continue | ast.Break):
+            return True
+        return (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
+                and (qualname(stmt.value.func, self.aliases) or "") in _EXITS)
+
+    def path_taint_of(self, nodes: list[ast.AST]) -> Taint | None:
+        """Taint relevant to a filesystem sink: containment-checked paths no longer count."""
+        return self._any(n for n in nodes if raw_key(n) not in self.path_checked)
 
     # -- taint -----------------------------------------------------------------------------------
     def taint_of(self, node: ast.AST | None) -> Taint | None:
@@ -234,6 +305,11 @@ class Scope:
         key = raw_key(target.value if isinstance(target, ast.Subscript) else target)
         if key is None:
             return
+        self.path_checked.discard(key)
+        if whole and not additive and self._is_normalizer(value):
+            self.normalized.add(key)
+        else:
+            self.normalized.discard(key)
         taint = self.taint_of(value)
         if taint is not None:
             self.tainted[key] = replace(taint, flow=(*taint.flow, (line, f"{key} = {unparse(value)}")))

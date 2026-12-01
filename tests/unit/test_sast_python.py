@@ -419,3 +419,57 @@ def test_auth_dependency_is_not_an_endpoint_and_migrations_are_low():
     assert [(f.rule_id, f.severity) for f in in_migration] == [("SAST-PY-SQLI", Severity.LOW)]
     assert "schema-migration script" in in_migration[0].description
     assert [(f.rule_id, f.severity) for f in in_app] == [("SAST-PY-SQLI", Severity.MEDIUM)]
+
+
+# -- path containment checks -------------------------------------------------------------------
+_PT = "SAST-PY-PATH-TRAVERSAL"
+_HEAD = "import os\nfrom pathlib import Path\nfrom flask import abort, request\nROOT = '/srv/data'\n\n"
+
+
+def _path_hits(body: str) -> list[int]:
+    return [line for rule, line in hits(_HEAD + body) if rule == _PT]
+
+
+@pytest.mark.parametrize("body", [
+    # negated prefix test that leaves the function
+    ("def f():\n    p = os.path.realpath(os.path.join(ROOT, request.args['p']))\n"
+    "    if not p.startswith(ROOT + os.sep):\n        abort(403)\n    return open(p).read()\n"),
+    ("def f():\n    p = os.path.abspath(os.path.join(ROOT, request.args['p']))\n"
+    "    if os.path.commonpath([ROOT, p]) != ROOT:\n        raise ValueError('outside')\n    return open(p).read()\n"),
+    ("def f():\n    p = (Path(ROOT) / request.args['p']).resolve()\n"
+    "    if not p.is_relative_to(ROOT):\n        return 'no', 403\n    return open(p).read()\n"),
+    ("def f():\n    p = (Path(ROOT) / request.args['p']).resolve()\n"
+    "    if Path(ROOT) not in p.parents:\n        abort(403)\n    return open(p).read()\n"),
+    # positive test protecting its own body
+    ("def f():\n    p = os.path.realpath(os.path.join(ROOT, request.args['p']))\n"
+    "    if p.startswith(ROOT + os.sep):\n        return open(p).read()\n    abort(403)\n"),
+])
+def test_containment_checked_path_is_not_reported(body):
+    assert _path_hits(body) == []
+
+
+@pytest.mark.parametrize("body, line", [
+    # prefix test on a path that was never normalised: '..' walks out
+    (("def f():\n    p = os.path.join(ROOT, request.args['p'])\n"
+     "    if not p.startswith(ROOT):\n        abort(403)\n    return open(p).read()\n"), 10),
+    # the failing branch does not leave the function
+    (("def f():\n    p = os.path.realpath(os.path.join(ROOT, request.args['p']))\n"
+     "    if not p.startswith(ROOT):\n        print('outside')\n    return open(p).read()\n"), 10),
+    # checked, then rebound to unchecked data
+    (("def f():\n    p = os.path.realpath(os.path.join(ROOT, request.args['p']))\n"
+     "    if not p.startswith(ROOT):\n        abort(403)\n    p = request.args['q']\n    return open(p).read()\n"), 11),
+    # a positive test protects only its body
+    (("def f():\n    p = os.path.realpath(os.path.join(ROOT, request.args['p']))\n"
+     "    if p.startswith(ROOT):\n        pass\n    return open(p).read()\n"), 10),
+    # a different variable was checked
+    (("def f():\n    p = os.path.realpath(request.args['p'])\n    q = os.path.realpath(request.args['q'])\n"
+     "    if not p.startswith(ROOT):\n        abort(403)\n    return open(q).read()\n"), 11),
+])
+def test_incomplete_containment_check_is_still_reported(body, line):
+    assert _path_hits(body) == [line]
+
+
+def test_containment_check_clears_only_the_path_sink():
+    body = ("def f():\n    p = os.path.realpath(os.path.join(ROOT, request.args['p']))\n"
+            "    if not p.startswith(ROOT):\n        abort(403)\n    os.system('cat ' + p)\n")
+    assert [rule for rule, _ in hits(_HEAD + body)] == ["SAST-PY-CMDI"]

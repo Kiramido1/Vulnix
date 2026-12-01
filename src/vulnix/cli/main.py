@@ -256,7 +256,9 @@ def _run(
         return
     identifier = str(root) if root else (f"{urlsplit(url).scheme}://{urlsplit(url).netloc}" if url else target)
     name = root.name if root else (urlsplit(url).hostname if url else target)
-    report.run_id = ScanRepository(db).save(
+    repo = ScanRepository(db)
+    repo.assign_ids(report.findings, identifier)
+    report.run_id = repo.save(
         report, project_identifier=identifier, project_name=name or target,
         asset_type="directory" if root else ("url" if url else "host"),
     )

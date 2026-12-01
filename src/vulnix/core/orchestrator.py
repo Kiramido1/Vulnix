@@ -253,7 +253,14 @@ def finalize_findings(findings: list[Finding], ctx: ScanContext) -> list[Finding
         f.risk = score_finding(f, internet_facing=internet, business_criticality=ctx.settings.business_criticality)
     floor = Severity(ctx.settings.min_severity.upper()).rank
     kept_list = [f for f in unique.values() if f.severity.rank >= floor]
-    kept_list.sort(key=lambda f: (-(f.risk.score if f.risk else 0), -f.severity.rank, f.rule_id, f.target))
+    kept_list.sort(key=risk_order)
+    # Provisional numbering by rank. A scan that is stored gets its final ids from
+    # ScanRepository.assign_ids, which keeps the id a finding had in earlier scans of the project.
     for i, f in enumerate(kept_list, 1):
         f.finding_id = f"SEC-{i:05d}"
     return kept_list
+
+
+def risk_order(f: Finding) -> tuple:
+    """Sort key of a finding list: highest risk first, ties broken deterministically."""
+    return (-(f.risk.score if f.risk else 0), -f.severity.rank, f.rule_id, f.target, f.fingerprint)
