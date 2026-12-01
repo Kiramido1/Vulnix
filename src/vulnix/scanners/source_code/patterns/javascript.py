@@ -31,6 +31,9 @@ _HTTP_CLIENT = (
 )
 _RESPOND = r"\bres(?:ponse)?(?:\.\w+\([^()]*\))*\.(?:send|json|end|write|render)"
 _ERR_OBJ = r"(?:err|error|e|ex|exception)"
+# A string literal that starts with one "/" and then a path character: a path on the current site.
+_LOCAL_PATH_PREFIX = re.compile(r"""^(['"`])/[A-Za-z0-9_~.-]""")
+_CALLBACK_PARAMS = re.compile(r"(?:\bfunction\s*\w*\s*\([^()]*\)|\([^()]*\)\s*=>|\b\w+\s*=>)")
 _AUTH_HINT = re.compile(r"(?i)\b\w*(?:auth|login|session|passport|jwt|guard|protect|admin|role|permission|acl)\w*")
 _JQUERY_RECV = re.compile(r"(?:\$\([^()]*\)|jQuery\([^()]*\)|\$[A-Za-z_]\w*)(?:\.\w+\([^()]*\))*$")
 _PW_LITERAL = (
@@ -64,6 +67,9 @@ def _cmdi(ctx: Ctx) -> None:
 def _path(ctx: Ctx) -> None:
     for c in ctx.calls(_FS_READ):
         if c.args and ctx.tainted(c.args[0]):
+            name = ctx.s((c.start, c.open))
+            if name.endswith(("sendFile", "download")) and re.search(r"\broot\s*:", ctx.s((c.open, c.close))):
+                continue  # Express resolves the name under `root` and rejects paths that leave it
             ctx.add("PATH-TRAVERSAL", c.start, Confidence.HIGH, "Request data is used as a file path.")
 
 
@@ -169,6 +175,8 @@ def _xss(ctx: Ctx) -> None:
 def _redirect(ctx: Ctx) -> None:
     for c in ctx.calls(r"\.redirect"):
         if c.args and ctx.tainted(c.args[-1]):
+            if _LOCAL_PATH_PREFIX.match(ctx.text[c.args[-1][0] : c.args[-1][1]].strip()):
+                continue  # '/users/' + id stays on this site: the request data cannot change the host
             ctx.add("OPEN-REDIRECT", c.start, Confidence.HIGH, "The redirect target comes from request data.")
     for m in ctx.find(_NB + r"(?:window\.|document\.)?location(?:\.href)?\s*=(?!=)\s*"):
         if ctx.tainted((m.end(), ctx.stmt_end(m.end()))):
@@ -247,7 +255,7 @@ def _upload(ctx: Ctx) -> None:
 
 def _info_leak(ctx: Ctx) -> None:
     for c in ctx.calls(_RESPOND):
-        body = ctx.s((c.open + 1, c.close))
+        body = _CALLBACK_PARAMS.sub("(", ctx.s((c.open + 1, c.close)))  # a callback's `err` parameter is not output
         if re.search(r"\b" + _ERR_OBJ + r"\.stack\b", body) or re.search(
             r"(?:^|[:,(]\s*)" + _ERR_OBJ + r"\s*(?:$|[,})])", body.strip()
         ):

@@ -66,7 +66,7 @@ def modes_are_meaningful(path: str) -> bool:
     return fstype is None or fstype.split(".")[0] not in _NON_POSIX_FS
 
 
-def analyze_permissions(rel: str, mode: int, *, holds_private_key: bool = False) -> list[Finding]:
+def analyze_permissions(rel: str, mode: int) -> list[Finding]:
     """Check the permission bits of one regular file. ``mode`` is ``st_mode``."""
     name = rel.rsplit("/", 1)[-1]
     octal = f"{stat.S_IMODE(mode):04o}"
@@ -85,12 +85,15 @@ def analyze_permissions(rel: str, mode: int, *, holds_private_key: bool = False)
             "Remove the write bit for others, for example chmod o-w (typically 644 or 640).",
             "A local user or a compromised low-privilege process can alter configuration or code that other "
             "users execute.")
-    if (holds_private_key or is_key_material(name)) and mode & (stat.S_IRGRP | stat.S_IROTH):
+    # Only SSH private keys: OpenSSH itself refuses a key that others can read, so this is a real
+    # misconfiguration wherever the file sits. For .env and PEM files, group/other-readable is simply the
+    # mode every checkout gets from git and the umask; it says nothing about a deployed server, and the
+    # secret itself is reported by the secrets module.
+    if name.lower() in _KEY_NAMES and mode & (stat.S_IRGRP | stat.S_IROTH):
         world = bool(mode & stat.S_IROTH)
         add("KEY-READABLE", f"{name} is readable by " + ("other users" if world else "its group")
-            # A world-readable .env is the default mode of any checkout, so it is LOW; key files are MEDIUM.
-            + f" (mode {octal})", Severity.MEDIUM if world and not is_env_file(name.lower()) else Severity.LOW,
-            f"The file holds credentials or key material and has mode {octal}.",
+            + f" (mode {octal})", Severity.MEDIUM if world else Severity.LOW,
+            f"The file is an SSH private key and has mode {octal}.",
             "Restrict it to the owner: chmod 600.",
-            "Other local accounts can read the credentials.")
+            "Other local accounts can read the key.")
     return findings

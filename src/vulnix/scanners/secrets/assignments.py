@@ -69,6 +69,8 @@ def _assignment_hit(key: str, kind: str, value: str, start: int, end: int) -> Hi
     strong = is_high_entropy(value)
     if not _usable(value, key) or (cx.looks_like_plain_word(value) and not strong):
         return None
+    if kind == "api-key" and cx.looks_like_identifier(value):
+        return None  # a cookie, header or context-key *name* (AuthProxyUserKey = "proxy_user"), not a key
     rule_id, hit_kind, title, cwe = _GENERIC[kind]
     return Hit(
         rule_id=rule_id, kind=hit_kind, title=title, severity=Severity.HIGH if strong else Severity.MEDIUM,
@@ -78,7 +80,7 @@ def _assignment_hit(key: str, kind: str, value: str, start: int, end: int) -> Hi
 
 
 def _entropy_hit(key: str, value: str, start: int, end: int, entropy: float) -> Hit | None:
-    if not _usable(value, key) or cx.key_is_hashish(key):
+    if not _usable(value, key) or cx.key_is_hashish(key) or cx.ends_with_pin(value):
         return None
     return Hit(
         rule_id="SECRET-HIGH-ENTROPY", kind="high-entropy-string", title="High-entropy string in a secret-like context",
@@ -123,7 +125,7 @@ def line_hits(line: str, offset: int, config_file: bool, taken: list[tuple[int, 
         if not free(start, end) or any(start < c_end and c_start < end for c_start, c_end in claimed):
             continue
         name = _secret_name_before(line, start) or (line_key if config_file else "")
-        if not name or line[max(0, start - 3) : start] == "://":
+        if not name or line[max(0, start - 3) : start] == "://" or cx.is_pinned_reference(line, start, end):
             continue
         hit = _entropy_hit(name, line[start:end], start, end, entropy)
         if hit:

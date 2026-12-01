@@ -62,6 +62,8 @@ def is_literal_secret(value: object) -> bool:
     if not isinstance(value, str):
         return isinstance(value, int | float) and not isinstance(value, bool) and value not in (0, 1)
     v = value.strip()
+    if v.startswith(("/run/secrets/", "/var/run/secrets/")):
+        return False  # the path of a mounted secret file, not the secret
     return not (_REFERENCE.search(v) or _PLACEHOLDER.match(v) or v.lower() in _BOOLISH)
 
 

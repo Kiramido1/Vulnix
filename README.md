@@ -167,7 +167,11 @@ $ vulnix scan live http://localhost:3000 --allow-private
 | `vulnix update [--check]` | Update Vulnix to the latest version of the repository |
 
 Useful scan options: `--fail-on never|LOW|MEDIUM|HIGH|CRITICAL`, `--severity`, `--exclude "docs/*"`,
-`--no-network`, `--format`, `-o`, `--include-ignored`, `-q`, `-v`. Every command has `--help`.
+`--no-network`, `--format`, `-o`, `--include-ignored`, `--include-tests`, `-q`, `-v`. Every command has `--help`.
+
+Findings in tests, fixtures, examples and documentation are not listed by default, because that code does
+not run in production; the scan says how many were left out, and `--include-tests` lists them. Secrets in a
+provider's own format (cloud keys, platform tokens) are always listed, wherever they are.
 
 **Exit codes** — `0` nothing at or above `--fail-on` (default `HIGH`) · `1` findings at or above it ·
 `2` usage or configuration error · `3` the scan failed · `4` target out of scope or authorization missing.

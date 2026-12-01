@@ -66,6 +66,7 @@ def analyze_hits(text: str, rel_path: str, allowlist: list[re.Pattern[str]]) -> 
             hits.extend(line_hits(lines.get(number), start, config_file, taken))
     all_spans = [span for h in hits for span in h.spans()]
     test_or_docs = cx.is_test_or_docs(rel_path)
+    prose = _docstring_lines(text) if rel_path.endswith((".py", ".pyi")) else set()
     out: dict[tuple[str, str], Hit] = {}
     for hit in sorted(hits, key=lambda h: h.start):
         hit.line = lines.number(hit.start)
@@ -73,6 +74,8 @@ def analyze_hits(text: str, rel_path: str, allowlist: list[re.Pattern[str]]) -> 
         line = lines.get(hit.line)
         if _suppressed(lines, hit.line) or any(rx.search(hit.value) or rx.search(line) for rx in allowlist):
             continue
+        if hit.detector != "pattern" and hit.line in prose:
+            continue  # an assignment shown inside a docstring is documentation, not code that runs
         first = out.get((hit.rule_id, hit.value))
         if first is not None:
             if hit.line != first.line and hit.line not in first.other_lines:
@@ -84,6 +87,24 @@ def analyze_hits(text: str, rel_path: str, allowlist: list[re.Pattern[str]]) -> 
         hit.snippet = masked_snippet(line, line_start, all_spans, hit.start, runs_on=hit.end > line_end)
         out[(hit.rule_id, hit.value)] = hit
     return list(out.values())
+
+
+def _docstring_lines(text: str) -> set[int]:
+    """Line numbers covered by module, class and function docstrings of a Python source."""
+    import ast
+
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    out: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) or not node.body:
+            continue
+        first = node.body[0]
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+            out.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
+    return out
 
 
 def analyze_text(text: str, rel_path: str, allowlist: list[re.Pattern[str]]) -> list[Finding]:
