@@ -84,6 +84,10 @@ def _is_candidate(rel: str) -> bool:
     )
 
 
+# Rules that report something *missing*; an http block the file is included from could supply it.
+_INHERITED_ABSENCE_RULES = {"SRV-NGINX-SERVER-TOKENS", "SRV-NGINX-MISSING-SECURITY-HEADERS", "SRV-NGINX-NO-HSTS"}
+
+
 class _ChainLoader:
     """Tries several include loaders (different base directories) and keeps the first that finds files."""
 
@@ -164,6 +168,12 @@ class ServerConfigScanner(Scanner):
                 continue
             if kind == "main":
                 main_dirs.setdefault(server, path.parent)
+            elif server == "nginx" and kind == "fragment" and self._is_orphan(path, main_dirs.get("nginx")):
+                # The main configuration of this server root was analysed with everything it includes and
+                # this file was not part of it (a template, a disabled site). Whether it inherits
+                # server_tokens or headers from an http block cannot be known, so only what the file
+                # itself says is reported.
+                found_now = [f for f in found_now if f.rule_id not in _INHERITED_ABSENCE_RULES]
             if isinstance(loader, _ChainLoader):
                 # A file merged into a tree is never analysed again on its own, and the tree itself
                 # is not re-analysed when a later main configuration happens to include it.
@@ -172,6 +182,13 @@ class ServerConfigScanner(Scanner):
             ctx.inventory.notes.extend(f"server-config: {note}" for note in notes)
             self._add_tech(ctx, server, kind, rel)
         return findings
+
+    @staticmethod
+    def _is_orphan(path: Path, main_dir: Path | None) -> bool:
+        if main_dir is None:
+            return False
+        here, base = path.resolve(), main_dir.resolve()
+        return base in here.parents
 
     @staticmethod
     def _classify_single(text: str) -> tuple[str, str] | None:

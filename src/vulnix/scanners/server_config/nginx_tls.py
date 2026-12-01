@@ -132,13 +132,16 @@ def check_headers(tree: NginxTree, rep: Report) -> None:
                     "'add_header_inherit merge;' on nginx 1.29.3 or later.",
                 cwe=("CWE-693",), refs=(_HEADERS_DOC,), data={"dropped": dropped, "block": block.text},
             )
-    if all_servers:
+    # A server that only answers with `return` (a catch-all that drops or redirects requests) sends no
+    # document a browser would render, so content headers do not apply to it.
+    content_servers = [s for s in all_servers if not (s.find("return") and not s.find("location"))]
+    if content_servers:
         values = _header_names(tree.find("add_header"))
         missing = missing_frame_csp_xcto(values)
         if missing:
             rep.add(
                 "SRV-NGINX-MISSING-SECURITY-HEADERS", "NGINX configuration sets no baseline security headers",
-                Severity.LOW if len(missing) == 3 else Severity.INFO, all_servers[0],
+                Severity.LOW if len(missing) == 3 else Severity.INFO, content_servers[0],
                 f"The configuration file states no add_header for: {', '.join(missing)}. "
                 "An application behind the server may still send them.",
                 impact="Missing headers leave MIME sniffing, clickjacking or script injection defences to the "

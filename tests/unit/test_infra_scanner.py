@@ -164,9 +164,7 @@ async def test_permission_findings(tmp_path, source_ctx):
     findings, notes = await scan(source_ctx, tmp_path)
     assert notes == []
     assert sorted((f.target, f.rule_id, f.severity.value, f.evidence[0].snippet) for f in findings) == [
-        (".env", "INFRA-PERM-KEY-READABLE", "LOW", "mode 0644"),
         ("deploy.sh", "INFRA-PERM-WORLD-WRITABLE", "MEDIUM", "mode 0757"),
-        ("tls/server.key", "INFRA-PERM-KEY-READABLE", "LOW", "mode 0640"),
     ]
     assert "MIIfixture" not in "".join(f.model_dump_json() for f in findings)
 

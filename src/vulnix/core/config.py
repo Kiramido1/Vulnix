@@ -15,6 +15,8 @@ DEFAULT_EXCLUDES = [
     ".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".nuxt",
     "vendor", "target", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "coverage", ".idea", ".vscode",
     "site-packages", "test-results", "playwright-report", "dist-*", ".hmind",
+    # third-party code copied into the tree: not this project's code to fix
+    "bower_components", "jspm_packages", "third_party", "wwwroot/lib", "*/wwwroot/lib",
 ]
 
 
@@ -65,6 +67,7 @@ class Settings(BaseModel):
     min_severity: str = "INFO"
     no_network: bool = False
     include_ignored: bool = False  # also scan directories ignored by .gitignore and virtual environments
+    include_tests: bool = False  # also report findings in tests, fixtures, examples and documentation
     profile: str = "standard"
     business_criticality: str = "normal"  # low | normal | high - feeds the risk score
     http: HttpSettings = Field(default_factory=HttpSettings)

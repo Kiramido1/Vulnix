@@ -147,11 +147,14 @@ def test_world_writable_safe_cases():
 
 
 def test_key_material_readable_by_others():
-    assert perm(".env", 0o100644) == [("INFRA-PERM-KEY-READABLE", Severity.LOW, C)]  # default checkout mode: LOW, key files stay MEDIUM
-    assert perm("a/.env.production", 0o100640) == [("INFRA-PERM-KEY-READABLE", Severity.LOW, C)]
+    # SSH refuses a private key that others can read: a real misconfiguration wherever the file is
     assert perm("keys/id_ed25519", 0o100604) == [("INFRA-PERM-KEY-READABLE", Severity.MEDIUM, C)]
-    assert perm("tls/server.key", 0o100644, holds_private_key=True) == [("INFRA-PERM-KEY-READABLE", Severity.MEDIUM, C)]
-    assert [r for r, _, _ in perm(".env", 0o100666)] == ["INFRA-PERM-WORLD-WRITABLE", "INFRA-PERM-KEY-READABLE"]
+    assert perm("keys/id_rsa", 0o100640) == [("INFRA-PERM-KEY-READABLE", Severity.LOW, C)]
+    # .env and PEM files with the mode every checkout gets are not findings
+    assert perm(".env", 0o100644) == []
+    assert perm("a/.env.production", 0o100640) == []
+    assert perm("tls/server.key", 0o100644) == []
+    assert [r for r, _, _ in perm(".env", 0o100666)] == ["INFRA-PERM-WORLD-WRITABLE"]
 
 
 def test_key_material_safe_cases():

@@ -21,7 +21,7 @@ _CONFIG_SUFFIXES = (".env", ".envrc", ".properties", ".ini", ".cfg", ".conf", ".
 _CONFIG_JSON_RE = re.compile(r"(?i)^(?:app)?(?:settings|config|secrets?|credentials?)[\w.-]*\.json$")
 _TEST_DOC_DIRS = {
     "test", "tests", "__tests__", "testing", "spec", "specs", "fixtures", "fixture", "testdata", "mocks", "__mocks__",
-    "docs", "doc", "documentation", "examples", "example", "samples", "sample", "e2e",
+    "docs", "doc", "documentation", "docs_src", "examples", "example", "samples", "sample", "demo", "demos", "e2e",
 }
 _TEST_DOC_NAME_RE = re.compile(
     r"(?i)(?:^test_.*\.py$|_test\.(?:py|go|rb)$|\.(?:test|spec)\.[cm]?[jt]sx?$|tests?\.(?:java|cs|php)$"
@@ -105,7 +105,7 @@ def key_words(key: str) -> list[str]:
 def secret_key_kind(key: str) -> str | None:
     """Classify a key/variable name: 'password', 'jwt', 'crypto', 'api-key' or None (not secret-like)."""
     words = key_words(key)
-    if not words or words[-1] in _NON_SECRET_LAST or "public" in words:
+    if not words or words[-1] in _NON_SECRET_LAST or "public" in words or "hashed" in words:
         return None
     pairs = set(pairwise(words))
     if not (_SECRET_WORDS & set(words) or _SECRET_PAIRS & pairs):
@@ -182,6 +182,32 @@ def is_non_secret_value(value: str, key: str = "") -> bool:
         return True
     hashish = key_is_hashish(key)
     return bool((_UUID_RE.match(v) or _GIT_SHA_RE.match(v)) and hashish)
+
+
+_IDENTIFIER_RE = re.compile(r"^[a-z]+(?:[_.-][a-z]+)+$")
+_HEX_ONLY_RE = re.compile(r"^[0-9a-f]+$")
+
+
+def looks_like_identifier(value: str) -> bool:
+    """Lower-case words joined by ``_``, ``-`` or ``.`` (``proxy_user``, ``x-api-key``): a name, not a key."""
+    return bool(_IDENTIFIER_RE.match(value))
+
+
+_PIN_SUFFIX_RE = re.compile(r"@(?:sha(?:1|256|512):)?[0-9a-f]{40,}$")
+
+
+def ends_with_pin(value: str) -> bool:
+    """``actions/checkout@<commit>`` or ``image@sha256:<digest>`` taken as one value."""
+    return bool(_PIN_SUFFIX_RE.search(value))
+
+
+def is_pinned_reference(line: str, start: int, end: int) -> bool:
+    """A commit or digest pin: ``owner/action@<sha>`` in a workflow, ``image@sha256:<digest>``."""
+    token = line[start:end]
+    if not _HEX_ONLY_RE.match(token):
+        return False
+    before = line[max(0, start - 8) : start].lower()
+    return before.endswith(("@", "sha256:", "sha512:", "sha1:"))
 
 
 def looks_like_plain_word(value: str) -> bool:

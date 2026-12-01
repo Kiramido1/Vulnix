@@ -33,7 +33,6 @@ from vulnix.scanners.infrastructure.terraform import (
 
 _COMPOSE_NAME = re.compile(r"^(docker-)?compose.*\.ya?ml$")
 _YAML_HINT = re.compile(r"(?m)^(apiVersion|services)\s*:")
-_KEY_SUFFIXES = (".pem", ".key")
 
 
 def is_dockerfile(name: str) -> bool:
@@ -134,15 +133,10 @@ class InfraScanner(Scanner):
         if not checked:
             return []
         name = path.name
-        key_candidate = name.lower().endswith(_KEY_SUFFIXES)
-        if not (is_config_or_script(name) or is_key_material(name) or key_candidate):
+        if not (is_config_or_script(name) or is_key_material(name)):
             return []
         try:
             mode = path.stat().st_mode
         except OSError:
             return []
-        holds_key = False
-        if key_candidate:
-            head = ctx.read_text(path) or ""
-            holds_key = "PRIVATE KEY-----" in head[:4096]
-        return analyze_permissions(rel, mode, holds_private_key=holds_key)
+        return analyze_permissions(rel, mode)

@@ -231,6 +231,26 @@ def _merge_duplicate_secret_reports(unique: dict[str, Finding]) -> None:
             kept.tags = list(dict.fromkeys([*kept.tags, f"also-detected-by:{other.rule_id}"]))
 
 
+# Secret formats issued by a provider (cloud keys, platform tokens) are reported wherever they are: a
+# live key is just as leaked in a test file. These rules match by shape only and are routinely
+# satisfied by sample values in tests and documentation.
+_SHAPE_ONLY_SECRET_RULES = {"SECRET-JWT-TOKEN", "SECRET-PRIVATE-KEY", "SECRET-URL-BASIC-AUTH", "SECRET-DB-URL"}
+
+
+def _is_test_material(f: Finding) -> bool:
+    """True for a finding located in test, fixture, example or documentation files."""
+    from vulnix.scanners.secrets.context import is_test_or_docs
+    from vulnix.scanners.source_code.findings import is_test_path
+
+    file = f.evidence[0].file if f.evidence else None
+    if not file or not (is_test_or_docs(file) or is_test_path(file)):
+        return False
+    if f.rule_id.startswith("SECRET-"):
+        detector = f.evidence[0].data.get("detector")
+        return detector != "pattern" or f.rule_id in _SHAPE_ONLY_SECRET_RULES
+    return True
+
+
 def finalize_findings(findings: list[Finding], ctx: ScanContext) -> list[Finding]:
     """Drop disabled rules, deduplicate, score, filter by severity, order and assign ids."""
     disabled = set(ctx.settings.disabled_rules)
@@ -247,6 +267,15 @@ def finalize_findings(findings: list[Finding], ctx: ScanContext) -> list[Finding
             continue
         unique[key] = f
     _merge_duplicate_secret_reports(unique)
+    if not ctx.settings.include_tests:
+        hidden = [key for key, f in unique.items() if _is_test_material(f)]
+        for key in hidden:
+            del unique[key]
+        if hidden:
+            ctx.inventory.notes.append(
+                f"{len(hidden)} finding(s) in tests, fixtures, examples and documentation are not listed: that code "
+                "does not run in production. Use --include-tests to list them."
+            )
     internet = _internet_facing(ctx)
     for f in unique.values():
         enrich(f)  # attack / impact classification and source provenance

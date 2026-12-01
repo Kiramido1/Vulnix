@@ -357,6 +357,8 @@ class _Analyzer:
     def _compare(self, node: ast.Compare) -> None:
         if len(node.ops) != 1 or not isinstance(node.ops[0], ast.Eq | ast.NotEq):
             return
+        if self._fn is not None and self._fn.name in ("__eq__", "__ne__"):
+            return  # value equality of two objects, not a login check
         left, right = node.left, node.comparators[0]
         for side, other in ((left, right), (right, left)):
             if not isinstance(side, ast.Name | ast.Attribute | ast.Subscript):
@@ -708,6 +710,6 @@ def _line(call: ast.Call) -> int:
 
 def _is_credential_name(name: str) -> bool:
     toks = tokens(name)
-    if toks & _CRED_EXCLUDE:
-        return False
+    if toks & _CRED_EXCLUDE or toks & {"hashed", "hash", "digest"}:
+        return False  # a stored hash is not a usable credential
     return bool(toks & _CRED_TOKENS) or any(pair <= toks for pair in _CRED_PAIRS)

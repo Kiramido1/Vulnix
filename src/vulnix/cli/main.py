@@ -119,6 +119,7 @@ AllowHost = Annotated[list[str] | None, typer.Option("--allow-host", help="Addit
 AllowPrivate = Annotated[bool, typer.Option("--allow-private", help="Permit loopback/private-network targets.")]
 AllowActive = Annotated[bool, typer.Option("--allow-active", help="Permit potentially disruptive active checks.")]
 IncludeIgnored = Annotated[bool, typer.Option("--include-ignored", help="Also scan .gitignore'd directories and virtual environments.")]
+IncludeTests = Annotated[bool, typer.Option("--include-tests", help="Also list findings in tests, fixtures, examples and documentation.")]
 # Accepted after the command as well as before it, so `vulnix scan all . --quiet` works as people expect.
 Quiet = Annotated[bool, typer.Option("--quiet", "-q", help="Only errors; no progress or summary.")]
 Verbose = Annotated[bool, typer.Option("--verbose", "-v", help="Debug logging.")]
@@ -141,6 +142,8 @@ def _settings(**cli: Any) -> Settings:
         overrides["no_network"] = True
     if cli.get("include_ignored"):
         overrides["include_ignored"] = True
+    if cli.get("include_tests"):
+        overrides["include_tests"] = True
     try:
         settings = load_settings(state.config, state.profile, overrides)
         Severity(settings.min_severity.upper())
@@ -340,6 +343,7 @@ def scan_all(
     exclude: Exclude = None, severity: SeverityOpt = None, no_network: NoNetwork = False, fail_on: FailOn = "HIGH",
     allow_host: AllowHost = None, allow_private: AllowPrivate = False, allow_active: AllowActive = False,
     verbose: Verbose = False, quiet: Quiet = False, include_ignored: IncludeIgnored = False,
+    include_tests: IncludeTests = False,
     ai: Annotated[bool, typer.Option("--ai", help="AI-directed workflow: the Groq brain plans, supervises and reviews the scan.")] = False,
     no_ai: Annotated[bool, typer.Option("--no-ai", help="Force the classic workflow even if AI is enabled in the configuration.")] = False,
     approve_live: Annotated[bool, typer.Option("--approve-live", help="Pre-approve live checks of the given --url (AI workflow).")] = False,
@@ -349,7 +353,7 @@ def scan_all(
     """Complete assessment: discovers what is present and runs every applicable module."""
     _flags(verbose, quiet)
     settings = _settings(timeout=timeout, threads=threads, exclude=exclude, severity=severity, no_network=no_network,
-                         include_ignored=include_ignored,
+                         include_ignored=include_ignored, include_tests=include_tests,
                          allow_host=allow_host, allow_private=allow_private, allow_active=allow_active)
     root: Path | None = None
     if target.startswith(("http://", "https://")):
@@ -395,10 +399,11 @@ def _source_command(name: str, modules: list[str], help_text: str, hint: str | N
         output: Output = None, fmt: Format = "table", timeout: Timeout = None, threads: Threads = None,
         exclude: Exclude = None, severity: SeverityOpt = None, no_network: NoNetwork = False, fail_on: FailOn = "HIGH",
         verbose: Verbose = False, quiet: Quiet = False, include_ignored: IncludeIgnored = False,
+        include_tests: IncludeTests = False,
     ) -> None:
         _flags(verbose, quiet)
         settings = _settings(timeout=timeout, threads=threads, exclude=exclude, severity=severity, no_network=no_network,
-                             include_ignored=include_ignored)
+                             include_ignored=include_ignored, include_tests=include_tests)
         _run(name, modules, settings, root=_check_path(path), component_hint=hint, output=output, fmt=fmt, fail_on=fail_on)
 
 
