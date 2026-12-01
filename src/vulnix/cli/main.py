@@ -614,6 +614,7 @@ def doctor_cmd() -> None:
 from vulnix.cli import ai as _ai  # noqa: F401  (registers analyze / ask / status)
 from vulnix.cli import intel as _intel  # noqa: F401  (registers the intel commands)
 from vulnix.cli import setup as _setup  # noqa: F401  (registers mode / key)
+from vulnix.cli import update as _update  # noqa: F401  (registers update)
 
 if __name__ == "__main__":
     app()

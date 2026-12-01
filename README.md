@@ -119,6 +119,18 @@ $ vulnix doctor          # check the installation
 $ vulnix intel update    # download vulnerability intelligence (recommended before the first scan)
 ```
 
+### Updating
+
+```console
+$ vulnix update --check  # is there a newer version?
+$ vulnix update          # get it
+```
+
+`vulnix update` works out how Vulnix was installed and updates it the same way. Installed from a clone
+(`uv tool install ./Vulnix`): the clone is fast-forwarded with `git pull --ff-only` and the tool is
+reinstalled from it. Installed straight from Git: it is reinstalled from the repository. It needs `git`
+and the installer you used (`uv`, `pipx` or `pip`); your scans, reports and settings are not touched.
+
 ## Quick start
 
 ```console
@@ -152,6 +164,7 @@ $ vulnix scan live http://localhost:3000 --allow-private
 | `vulnix ask "<question>"` | Ask about the stored results of this project |
 | `vulnix mode [ai\|classic]` · `vulnix key set\|status\|remove` | Switch mode, manage the Groq key |
 | `vulnix init` · `vulnix doctor` · `vulnix status` | Project setup, installation check, workflow state |
+| `vulnix update [--check]` | Update Vulnix to the latest version of the repository |
 
 Useful scan options: `--fail-on never|LOW|MEDIUM|HIGH|CRITICAL`, `--severity`, `--exclude "docs/*"`,
 `--no-network`, `--format`, `-o`, `--include-ignored`, `-q`, `-v`. Every command has `--help`.
