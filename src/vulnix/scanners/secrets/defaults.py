@@ -24,6 +24,7 @@ from vulnix.models import (
 from vulnix.utils.redact import MASK
 
 _KEY_NAME = re.compile(r"(?i)^(?:[A-Z0-9]+_)*(?:SECRET(?:_KEY)?|JWT_SECRET(?:_KEY)?|SIGNING_KEY|SESSION_SECRET|ENCRYPTION_KEY|APP_KEY|API_SECRET|AUTH_SECRET)$")
+_DEFAULT_PREFIX = re.compile(r"^_*(?:(?:DEV|DEVELOPMENT|DEFAULT|FALLBACK|INSECURE)_)*")  # _DEV_JWT_SECRET -> JWT_SECRET
 _CODE_ASSIGN = re.compile(r"""^\s*(?:export\s+|const\s+|let\s+|var\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[\w\[\], |.]+)?\s*=\s*["']([^"'\n]{8,200})["']""")
 _ENV_ASSIGN = re.compile(r"""^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*["']?([^"'\n#]{8,200}?)["']?\s*(?:#.*)?$""")
 _DEBUG_ON = re.compile(r"(?im)^\s*(?:export\s+)?(?:APP_)?DEBUG\s*=\s*[\"']?(?:true|1|yes|on)\b")
@@ -44,8 +45,9 @@ def find_default_secrets_in_use(files: dict[str, str]) -> list[Finding]:
             continue
         for number, line in enumerate(text.splitlines(), 1):
             m = _CODE_ASSIGN.match(line)
-            if m and _KEY_NAME.match(m.group(1)):
-                defaults.setdefault(m.group(1).upper(), []).append((m.group(2), rel, number))
+            name = _DEFAULT_PREFIX.sub("", m.group(1).upper()) if m else ""
+            if m and _KEY_NAME.match(name):
+                defaults.setdefault(name, []).append((m.group(2), rel, number))
     findings: list[Finding] = []
     if not defaults:
         return findings

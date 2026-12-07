@@ -43,6 +43,21 @@ class Inventory:
         self.technologies.append(tech)
 
 
+def _is_linked_worktree(directory: Path) -> bool:
+    """A directory made by ``git worktree add``: its ``.git`` is a file pointing into ``.git/worktrees/``.
+
+    Submodules also have a ``.git`` file, but theirs points into ``.git/modules/`` and they are kept.
+    """
+    marker = directory / ".git"
+    try:
+        if marker.is_symlink() or not marker.is_file():
+            return False
+        head = marker.read_text(encoding="utf-8", errors="replace")[:4096]
+    except OSError:
+        return False
+    return head.startswith("gitdir:") and "/worktrees/" in head.replace("\\", "/")
+
+
 @dataclass
 class ScanContext:
     settings: Settings
@@ -92,7 +107,8 @@ class ScanContext:
         return patterns
 
     def auto_skip_reason(self, directory: Path, rel_dir: str) -> str | None:
-        """Why a directory is not scanned by default: a virtual environment, or ignored by .gitignore.
+        """Why a directory is not scanned by default: a virtual environment, a linked Git worktree
+        (a second checkout, whose findings would repeat those of the main one), or ignored by .gitignore.
 
         Individually ignored *files* (for example ``.env``) are still scanned: that is where secrets live.
         """
@@ -100,6 +116,8 @@ class ScanContext:
             return None
         if (directory / "pyvenv.cfg").is_file():
             return "virtual environment"
+        if _is_linked_worktree(directory):
+            return "second checkout of a repository (git worktree)"
         name = rel_dir.rsplit("/", 1)[-1]
         patterns = self._gitignored_dir_patterns()
         if any(kept == rel_dir or kept.startswith(rel_dir + "/") for kept in self.__dict__.get("_reincluded", [])):

@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from vulnix.models import Component, Confidence, Finding, Severity
+from vulnix.scanners.secrets.context import EXAMPLE_KEYS, is_dev_only_phrase
 from vulnix.scanners.source_code.findings import SNIPPET_MAX, finalize, make_finding
 from vulnix.scanners.source_code.python.names import (
     FunctionNode,
@@ -87,6 +88,21 @@ _PLACEHOLDER = re.compile(
 _RANDOM_NAME_TOKENS = {
     "token", "secret", "password", "passwd", "otp", "session", "key", "nonce", "salt", "csrf", "apikey",
 }
+_EXAMPLE_KEYS = EXAMPLE_KEYS  # a literal under one of these keys is sample data for API documentation
+# CONSTANT_CASE words (``PASSWORD_CHANGE``, ``TOKEN_REUSE``): an enum member or event name, not a credential
+_LABEL_VALUE = re.compile(r"^[A-Z]+(?:_[A-Z]+)+$")
+_PASSWORD_ROLE_NEW = {"new"}
+_PASSWORD_ROLE_OLD = {"current", "old", "previous", "prev", "existing", "original"}
+_SCHEMA_SUFFIXES = (
+    "request", "response", "create", "update", "patch", "schema", "body", "payload", "form", "model", "data",
+    "params", "query", "filter", "in", "out", "read", "list",
+)
+_AUTH_ALIAS_WORD = re.compile(r"(?i)auth|user|principal|permission|admin|role|token|actor")
+_AUTH_ALIAS_SHAPE = re.compile(
+    r"(?i)(?:dep|dependency|guard|required)$|^(?:current|require|authenticated|active|admin|logged|verified)"
+)
+
+
 def _is_migration(rel_path: str) -> bool:
     low = f"/{rel_path.lower()}"
     return any(part in low for part in ("/migrations/", "/alembic/", "/versions/", "/migrate/"))
@@ -137,6 +153,8 @@ class _Analyzer:
         self._class_auth = False
         self._guarded_routers: set[str] = set()
         self._global_auth = False
+        self._dep_aliases: dict[str, str] = {}  # Name = Annotated[T, Depends(dep)] -> lower-case name of dep
+        self._examples: set[int] = set()  # id() of literals that are documentation examples
 
     # -- driver --------------------------------------------------------------------------------
     def run(self) -> None:
@@ -149,7 +167,13 @@ class _Analyzer:
 
     def _prescan(self) -> None:
         """File-level authorization context: guarded routers and before_request hooks."""
+        self._collect_examples()
         for node in self.tree.body:
+            target, value = _alias_assignment(node)
+            if target and value is not None:
+                dep = self._dependency_name(value)
+                if dep is not None:
+                    self._dep_aliases[target] = dep
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
                 if keyword(node.value, "dependencies") is not None:
                     self._guarded_routers.update(t.id for t in node.targets if isinstance(t, ast.Name))
@@ -158,6 +182,33 @@ class _Analyzer:
                     q = qualname(dec.func if isinstance(dec, ast.Call) else dec, self.aliases) or ""
                     if q.endswith((".before_request", ".before_app_request", ".middleware")):
                         self._global_auth = True
+
+    def _collect_examples(self) -> None:
+        """Mark literals under ``examples=`` / ``json_schema_extra`` and similar: sample data for API docs."""
+        roots: list[ast.AST] = []
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.keyword) and node.arg in _EXAMPLE_KEYS:
+                roots.append(node.value)
+            elif isinstance(node, ast.Dict):
+                roots.extend(v for k, v in zip(node.keys, node.values, strict=True) if const_str(k) in _EXAMPLE_KEYS)
+            elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(t, ast.Name) and t.id in _EXAMPLE_KEYS for t in targets):
+                    roots.append(node.value)
+        for root in roots:
+            self._examples.update(id(sub) for sub in ast.walk(root))
+
+    def _dependency_name(self, node: ast.AST) -> str | None:
+        """Lower-case name of the callable inside the first ``Depends(...)``/``Security(...)`` under ``node``."""
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Call) and (qualname(sub.func, self.aliases) or "").rsplit(".", 1)[-1] in (
+                "Depends", "Security",
+            ):
+                target = sub.args[0] if sub.args else keyword(sub, "dependency")
+                while isinstance(target, ast.Call):  # Depends(require_permission("users", "delete"))
+                    target = target.func
+                return (qualname(target, self.aliases) or "" if target is not None else "").lower()
+        return None
 
     def _stmts(self, body: list[ast.stmt], sc: Scope) -> None:
         for stmt in body:
@@ -374,6 +425,11 @@ class _Analyzer:
                 continue
             if isinstance(other, ast.Constant) and not (isinstance(other.value, str) and other.value):
                 continue
+            if isinstance(side, ast.Name) and isinstance(other, ast.Name) and other_toks & _PASSWORD_TOKENS and (
+                (toks & _PASSWORD_ROLE_NEW and other_toks & _PASSWORD_ROLE_OLD)
+                or (toks & _PASSWORD_ROLE_OLD and other_toks & _PASSWORD_ROLE_NEW)
+            ):
+                return  # "the new password must differ from the current one": two inputs, nothing stored
             self._emit(
                 "AUTH-WEAK", node.lineno,
                 detail="A password is compared with ==, which implies plaintext storage or a comparison "
@@ -424,8 +480,10 @@ class _Analyzer:
             return
         if text.startswith(("/", "./", "http://", "https://")) and "@" not in text:
             return
-        if text.lower() == name.lower():
+        if text.lower() == name.lower() or _LABEL_VALUE.match(text) or id(value) in self._examples:
             return
+        if is_dev_only_phrase(text):
+            return  # says in words that it is a development default; the secrets scanner checks whether it is in use
         self._emit(
             "HARDCODED-CREDENTIAL", value.lineno, confidence=_MED, secret=value,
             detail=f"'{name}' is assigned a string literal.",
@@ -480,8 +538,16 @@ class _Analyzer:
             if isinstance(sub, ast.Call) and (qualname(sub.func, self.aliases) or "").rsplit(".", 1)[-1] in (
                 "Depends", "Security",
             ):
-                dep = (qualname(sub.args[0], self.aliases) or "" if sub.args else "").lower()
+                dep = self._dependency_name(sub) or ""
                 if any(word in dep for word in _AUTH_DEPENDENCY):
+                    return
+            elif isinstance(sub, ast.Name | ast.Attribute):  # actor: Remover, where Remover = Annotated[User, Depends(...)]
+                ident = sub.id if isinstance(sub, ast.Name) else sub.attr
+                dep = self._dep_aliases.get(ident) if isinstance(sub, ast.Name) else None
+                if dep is not None:
+                    if any(word in dep for word in _AUTH_DEPENDENCY):
+                        return
+                elif _is_imported_auth_alias(ident, sub, self.aliases):
                     return
         for stmt in fn.body:
             for sub in ast.walk(stmt):
@@ -706,6 +772,31 @@ def _line(call: ast.Call) -> int:
     """Line of the called name (the method name for chained calls spanning several lines)."""
     func = call.func
     return (func.end_lineno or call.lineno) if isinstance(func, ast.Attribute) else call.lineno
+
+
+def _alias_assignment(node: ast.stmt) -> tuple[str | None, ast.expr | None]:
+    """(name, value) of a module-level ``Name = ...`` / ``Name: TypeAlias = ...`` / ``type Name = ...``."""
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        return node.targets[0].id, node.value
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return node.target.id, node.value
+    type_alias = getattr(ast, "TypeAlias", None)  # ``type Name = ...`` exists from Python 3.12
+    if type_alias is not None and isinstance(node, type_alias):
+        return node.name.id, node.value
+    return None, None
+
+
+def _is_imported_auth_alias(ident: str, node: ast.expr, aliases: dict[str, str]) -> bool:
+    """An imported annotation such as ``AuthDep`` or ``CurrentUser``: a dependency alias defined elsewhere.
+
+    The alias cannot be resolved from this file, so its name decides; request/response models
+    (``UserCreate``, ``AuthRequest``) are not dependency aliases.
+    """
+    imported = isinstance(node, ast.Attribute) or ident in aliases
+    if not imported or not (_AUTH_ALIAS_WORD.search(ident) and _AUTH_ALIAS_SHAPE.search(ident)):
+        return False
+    words = [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", ident)]
+    return not words or words[-1] not in _SCHEMA_SUFFIXES
 
 
 def _is_credential_name(name: str) -> bool:

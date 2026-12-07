@@ -66,7 +66,7 @@ def analyze_hits(text: str, rel_path: str, allowlist: list[re.Pattern[str]]) -> 
             hits.extend(line_hits(lines.get(number), start, config_file, taken))
     all_spans = [span for h in hits for span in h.spans()]
     test_or_docs = cx.is_test_or_docs(rel_path)
-    prose = _docstring_lines(text) if rel_path.endswith((".py", ".pyi")) else set()
+    prose = _documentation_lines(text) if rel_path.endswith((".py", ".pyi")) else set()
     out: dict[tuple[str, str], Hit] = {}
     for hit in sorted(hits, key=lambda h: h.start):
         hit.line = lines.number(hit.start)
@@ -75,7 +75,7 @@ def analyze_hits(text: str, rel_path: str, allowlist: list[re.Pattern[str]]) -> 
         if _suppressed(lines, hit.line) or any(rx.search(hit.value) or rx.search(line) for rx in allowlist):
             continue
         if hit.detector != "pattern" and hit.line in prose:
-            continue  # an assignment shown inside a docstring is documentation, not code that runs
+            continue  # an assignment in a docstring or an API-docs example is documentation, not code that runs
         first = out.get((hit.rule_id, hit.value))
         if first is not None:
             if hit.line != first.line and hit.line not in first.other_lines:
@@ -89,8 +89,8 @@ def analyze_hits(text: str, rel_path: str, allowlist: list[re.Pattern[str]]) -> 
     return list(out.values())
 
 
-def _docstring_lines(text: str) -> set[int]:
-    """Line numbers covered by module, class and function docstrings of a Python source."""
+def _documentation_lines(text: str) -> set[int]:
+    """Lines of a Python source covered by docstrings or by ``examples=`` / ``json_schema_extra`` values."""
     import ast
 
     try:
@@ -99,6 +99,20 @@ def _docstring_lines(text: str) -> set[int]:
         return set()
     out: set[int] = set()
     for node in ast.walk(tree):
+        examples: list[ast.expr] = []
+        if isinstance(node, ast.keyword) and node.arg in cx.EXAMPLE_KEYS:
+            examples.append(node.value)
+        elif isinstance(node, ast.Dict):
+            examples.extend(
+                v for k, v in zip(node.keys, node.values, strict=True)
+                if isinstance(k, ast.Constant) and isinstance(k.value, str) and k.value in cx.EXAMPLE_KEYS
+            )
+        elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id in cx.EXAMPLE_KEYS for t in targets):
+                examples.append(node.value)
+        for value in examples:
+            out.update(range(value.lineno, (value.end_lineno or value.lineno) + 1))
         if not isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) or not node.body:
             continue
         first = node.body[0]

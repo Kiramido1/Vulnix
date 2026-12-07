@@ -18,6 +18,7 @@ import heapq
 import re
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from vulnix.core.config import Settings
@@ -198,13 +199,52 @@ def _tips(repo: GitRepo) -> list[str]:
     return tips
 
 
+def _watched_in_tips(walker: _Walker, tips: list[str], coverage: HistoryCoverage) -> bool:
+    """Record watched paths present in the tree of any tip. False when a tip could not be read."""
+    readable = True
+    for tip in tips:
+        root = walker.tree_of(tip)
+        if root is None:
+            readable = False
+            continue
+        for path in coverage.watch - coverage.paths:
+            tree: str | None = root
+            parts = path.split("/")
+            for depth, name in enumerate(parts):
+                entry = walker._entries(tree).get(name)
+                if entry is None or (entry[0] == _TREE_MODE) != (depth < len(parts) - 1):
+                    break
+                tree = entry[1]
+            else:
+                coverage.paths.add(path)
+    return readable
+
+
+@dataclass
+class HistoryCoverage:
+    """Answers "is this path in the repository?" for the paths in ``watch``.
+
+    ``paths`` receives every watched path found in the tree of HEAD or of any ref, plus every
+    path a walked commit introduced. ``reliable`` is False when the trees could not be read
+    (unsupported repository, ``.git`` pointer file, unreadable commit). Without a repository
+    nothing can have been committed, so the empty answer is reliable. A file that old history
+    recorded and every branch has since deleted is found only if the walk reached that commit.
+    """
+
+    watch: set[str] = field(default_factory=set)
+    paths: set[str] = field(default_factory=set)
+    reliable: bool = True
+
+
 def scan_git_history(
-    root: Path, settings: Settings, allowlist: list[re.Pattern[str]]
+    root: Path, settings: Settings, allowlist: list[re.Pattern[str]], coverage: HistoryCoverage | None = None
 ) -> tuple[list[Finding], list[str]]:
     """(findings, notes) for secrets in file versions recorded by Git history but not on disk now."""
+    coverage = coverage if coverage is not None else HistoryCoverage()
     git_dir = root / ".git"
     if not root.is_dir() or git_dir.is_symlink() or not git_dir.exists():
         return [], []
+    coverage.reliable = False  # until the trees of every tip have been read below
     if not git_dir.is_dir():
         return [], ["secrets: Git history not scanned (.git is a pointer file of a worktree or submodule)."]
     budget = _Budget(TIME_BUDGET_SECONDS)
@@ -216,7 +256,9 @@ def scan_git_history(
         if not repo.supported:
             return [], list(repo.notes)
         walker = _Walker(repo, budget)
-        commits = walker.commits(_tips(repo))
+        tips = _tips(repo)
+        coverage.reliable = _watched_in_tips(walker, tips, coverage)
+        commits = walker.commits(tips)
         tree_by_commit = {sha: tree for sha, tree, _ in commits}
         seen_versions: set[tuple[str, str]] = set()
         seen_secrets: set[tuple[str, str, str]] = set()
@@ -227,6 +269,7 @@ def scan_git_history(
             for path, blob_id in walker.introduced(tree, parent_trees):
                 if budget.spent():
                     break
+                coverage.paths.add(path)
                 if (path, blob_id) in seen_versions:
                     continue
                 seen_versions.add((path, blob_id))

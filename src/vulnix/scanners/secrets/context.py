@@ -62,7 +62,9 @@ def is_test_or_docs(rel_path: str) -> bool:
 
 
 # -- inline suppression -----------------------------------------------------------------------
-_SUPPRESS_RE = re.compile(r"(?i)vulnix:ignore|(?:#|//|--|/\*|<!--|;)\s*nosecret\b")
+_SUPPRESS_RE = re.compile(r"(?i)vulnix:ignore|gitleaks:allow|(?:#|//|--|/\*|<!--|;)\s*nosecret\b")
+# keys whose value is sample data shown in API documentation (pydantic / FastAPI / OpenAPI)
+EXAMPLE_KEYS = frozenset({"example", "examples", "openapi_examples", "json_schema_extra", "schema_extra"})
 
 
 def is_suppressed(line: str) -> bool:
@@ -148,10 +150,20 @@ _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _INTEGRITY_RE = re.compile(r"^sha(?:1|256|384|512)[-:]")
 
 
+_PHRASE_RE = re.compile(r"^[a-z]+(?:[-_. ][a-z]+){2,}$")
+_DEV_ONLY_WORDS = {"dev", "development", "insecure", "unsafe", "nonprod", "notsecret"}
+
+
+def is_dev_only_phrase(value: str) -> bool:
+    """A readable phrase that says what it is (``dev-only-key-not-for-production``), not a generated key."""
+    low = value.strip().lower()
+    return bool(_PHRASE_RE.match(low)) and bool(_DEV_ONLY_WORDS & set(re.split(r"[-_. ]", low)))
+
+
 def is_placeholder(value: str) -> bool:
     """Template variables, environment/secret-store references and obvious filler values."""
     v = value.strip()
-    if not v or _REFERENCE_RE.search(v) or _FILLER_RE.match(v):
+    if not v or _REFERENCE_RE.search(v) or _FILLER_RE.match(v) or is_dev_only_phrase(v):
         return True
     low = v.lower()
     if low in _WHOLE_VALUE_PLACEHOLDERS:  # documentation shorthand such as user:pass@host
@@ -186,6 +198,14 @@ def is_non_secret_value(value: str, key: str = "") -> bool:
 
 _IDENTIFIER_RE = re.compile(r"^[a-z]+(?:[_.-][a-z]+)+$")
 _HEX_ONLY_RE = re.compile(r"^[0-9a-f]+$")
+
+
+_LABEL_RE = re.compile(r"^[A-Z]+(?:_[A-Z]+)+$")
+
+
+def looks_like_label(value: str) -> bool:
+    """CONSTANT_CASE words (``TOKEN_REUSE``, ``LOGIN_FAILED``): an enum member or event name, not a secret."""
+    return bool(_LABEL_RE.match(value))
 
 
 def looks_like_identifier(value: str) -> bool:

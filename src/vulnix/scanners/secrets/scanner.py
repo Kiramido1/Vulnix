@@ -3,8 +3,9 @@
 Gathers input for the pure analyzer: every text file under the scan root (lockfiles, minified
 bundles and source maps are skipped), the ``.gitignore`` coverage of ``.env`` files, and file
 versions recorded in Git history (``git_history``). Limits: ``.gitignore`` handling is a simple
-matcher (no global excludes file, no ``.git/info/exclude``), and "tracked" is inferred from the
-missing ignore rule, not read from the Git index.
+matcher (no global excludes file, no ``.git/info/exclude``). An ignored environment file counts as
+local-only when no branch tip and no walked commit holds it; the Git index is not read, so a
+file that was force-added but never committed is not noticed.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from vulnix.models import Category, Confidence, Evidence, EvidenceType, Finding,
 from vulnix.scanners.secrets import context as cx
 from vulnix.scanners.secrets.analyzer import analyze_hits, analyze_text
 from vulnix.scanners.secrets.defaults import CODE_SUFFIXES, find_default_secrets_in_use
-from vulnix.scanners.secrets.git_history import scan_git_history
+from vulnix.scanners.secrets.git_history import HistoryCoverage, scan_git_history
 
 _ENV_KEY_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.]*)\s*=\s*(.*?)\s*$")
 MAX_REPORTED_KEYS = 20
@@ -178,6 +179,7 @@ class SecretsScanner(Scanner):
         ctx.inventory.notes.extend(notes)
         findings: list[Finding] = []
         env_files: list[tuple[str, list[str]]] = []
+        env_findings: dict[str, list[Finding]] = {}  # held back until we know whether the file is local-only
         candidates: dict[str, str] = {}  # code and env files, for the default-secret-in-use check
         for path in ctx.iter_files():
             rel = ctx.rel(path)
@@ -188,24 +190,44 @@ class SecretsScanner(Scanner):
             text = ctx.read_text(path)
             if not text:
                 continue
-            findings.extend(analyze_text(text, rel, allowlist))
+            if _is_real_env_file(rel) and ctx.root.is_dir():
+                env_findings[rel] = analyze_text(text, rel, allowlist)
+            else:
+                findings.extend(analyze_text(text, rel, allowlist))
             if rel.lower().endswith(CODE_SUFFIXES) or ".env" in rel.rsplit("/", 1)[-1].lower():
                 candidates[rel] = text
             if _is_real_env_file(rel):
                 keys = env_secret_keys(text, rel, allowlist)
                 if keys:
                     env_files.append((rel, keys))
-        if env_files and ctx.root.is_dir():
-            cache: dict[str, GitIgnore | None] = {}
-            for rel, keys in env_files:
-                ignore_files = self._ignore_files(ctx, rel, cache)
-                if not is_git_ignored(rel, ignore_files):
-                    findings.append(env_file_finding(rel, keys, gitignore_present=bool(ignore_files)))
-        findings.extend(find_default_secrets_in_use(candidates))
+        coverage = HistoryCoverage(watch=set(env_findings))
+        history: list[Finding] = []
         if ctx.root.is_dir():
-            history, history_notes = await asyncio.to_thread(scan_git_history, ctx.root, ctx.settings, allowlist)
-            findings.extend(history)
+            history, history_notes = await asyncio.to_thread(
+                scan_git_history, ctx.root, ctx.settings, allowlist, coverage
+            )
             ctx.inventory.notes.extend(history_notes)
+        cache: dict[str, GitIgnore | None] = {}
+        ignored = {rel: is_git_ignored(rel, self._ignore_files(ctx, rel, cache)) for rel in env_findings}
+        for rel, keys in env_files:
+            if ctx.root.is_dir() and not ignored.get(rel, False):
+                findings.append(env_file_finding(rel, keys, gitignore_present=bool(self._ignore_files(ctx, rel, cache))))
+        local_only: list[str] = []
+        for rel, found in env_findings.items():
+            # A git-ignored environment file that no commit ever recorded is where secrets belong:
+            # it exists on this machine only. Its values are reported once the file can reach others.
+            if found and ignored[rel] and coverage.reliable and rel not in coverage.paths:
+                local_only.append(rel)
+            else:
+                findings.extend(found)
+        if local_only:
+            ctx.inventory.notes.append(
+                "secrets: values in " + ", ".join(sorted(local_only)[:8])
+                + (f" and {len(local_only) - 8} more" if len(local_only) > 8 else "")
+                + " are not reported: the file is ignored by Git and was never committed, so it stays on this machine."
+            )
+        findings.extend(find_default_secrets_in_use(candidates))
+        findings.extend(history)
         return findings
 
     @staticmethod

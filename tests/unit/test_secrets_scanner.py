@@ -104,8 +104,22 @@ async def test_env_file_without_gitignore_is_reported(tmp_path, source_ctx):
 
 
 async def test_env_file_covered_by_gitignore_is_not_reported(tmp_path, source_ctx):
+    # ignored by Git and never committed: the file stays on this machine, which is where secrets belong
     write(tmp_path, ".env", ENV_TEXT)
     write(tmp_path, ".gitignore", "# local\nnode_modules/\n.env\n")
+    ctx = source_ctx(tmp_path)
+    assert await SecretsScanner().run(ctx) == []
+    assert any(".env are not reported" in note for note in ctx.inventory.notes)
+
+
+async def test_ignored_env_file_that_was_committed_is_still_reported(tmp_path, source_ctx):
+    write(tmp_path, ".env", ENV_TEXT)
+    write(tmp_path, ".gitignore", ".env\n")
+    git = tmp_path / ".git"
+    blob = _put(git, b"blob", ENV_TEXT.encode())
+    commit = _commit(git, _put(git, b"tree", b"100644 .env\x00" + bytes.fromhex(blob)), [], 1_700_000_000)
+    write(git, "HEAD", "ref: refs/heads/main\n")
+    write(git, "refs/heads/main", commit + "\n")
     findings = await SecretsScanner().run(source_ctx(tmp_path))
     assert by_rule(findings) == [("SECRET-GENERIC-PASSWORD", ".env")]
 

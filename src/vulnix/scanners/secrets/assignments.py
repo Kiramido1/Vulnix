@@ -67,7 +67,7 @@ def _usable(value: str, key: str) -> bool:
 
 def _assignment_hit(key: str, kind: str, value: str, start: int, end: int) -> Hit | None:
     strong = is_high_entropy(value)
-    if not _usable(value, key) or (cx.looks_like_plain_word(value) and not strong):
+    if not _usable(value, key) or (cx.looks_like_plain_word(value) and not strong) or cx.looks_like_label(value):
         return None
     if kind == "api-key" and cx.looks_like_identifier(value):
         return None  # a cookie, header or context-key *name* (AuthProxyUserKey = "proxy_user"), not a key
